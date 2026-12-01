@@ -1,12 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-test("demo app loads and exposes status pill", async ({ page }) => {
+test("demo app loads stopped and starting node yields an identity", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#status")).toHaveText("stopped");
-});
-
-test("starting node yields an identity and connects local peer", async ({ page }) => {
-  await page.goto("/");
   await page.click("#start");
   await expect(page.locator("#status")).toHaveText("started", { timeout: 10_000 });
   const pub = await page.locator("#pubkey").textContent();

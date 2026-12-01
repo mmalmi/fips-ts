@@ -106,7 +106,7 @@ export class BinaryReader {
   constructor(private readonly buf: Uint8Array) {}
 
   private require(n: number): void {
-    if (this.off + n > this.buf.length) {
+    if (!Number.isInteger(n) || n < 0 || this.off + n > this.buf.length) {
       throw new RangeError(
         `BinaryReader: need ${n} byte(s) at offset ${this.off}, have ${this.buf.length - this.off}`,
       );

@@ -3,6 +3,7 @@ import type { FipsIdentity } from "../identity/index.js";
 import { compareNodeAddr, nodeAddrToHex, type NodeAddr } from "../nodeaddr/index.js";
 import {
   buildTreeAnnounce,
+  MAX_TREE_ANCESTRY_LEN,
   type TreeAnnounce,
   type TreeCoordEntry,
 } from "../protocol/tree.js";
@@ -102,6 +103,7 @@ export class TreeState {
     let bestHex: string | undefined;
     let bestPeer: PeerTreeState | undefined;
     for (const [hex, peer] of this.peers) {
+      if (peer.ancestry.length >= MAX_TREE_ANCESTRY_LEN) continue;
       if (peer.coords.some((addr) => bytesEqual(addr, this.identity.nodeAddr))) continue;
       if (bestPeer) {
         const rootOrder = compareNodeAddr(peer.coords.at(-1)!, bestPeer.coords.at(-1)!);

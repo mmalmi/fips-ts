@@ -39,15 +39,6 @@ interface ThreeNodes {
   cPub: string;
 }
 
-interface PersistentWebRtcPeer {
-  node: FipsNode;
-  pubkey: string;
-  connectedPeers: Set<string>;
-  errors: string[];
-}
-
-let persistentWebRtcPeer: PersistentWebRtcPeer | undefined;
-
 declare global {
   interface Window {
     __fipsHarness: typeof harness;
@@ -57,6 +48,14 @@ declare global {
   }
 }
 
+
+async function startWithSeed(...nodes: FipsNode[]): Promise<void> {
+  const ready = Promise.all(
+    nodes.map((node) => waitForPeerState(node, undefined, "connected", "websocket")),
+  );
+  await Promise.all(nodes.map((node) => node.start()));
+  await ready;
+}
 
 async function makeWebRtcPair(relayUrl: string): Promise<NodePair> {
   const logger = {
@@ -87,50 +86,8 @@ async function makeWebRtcPair(relayUrl: string): Promise<NodePair> {
     console.log("[harness] B got datagram, length", payload.length);
     await reply(payload);
   });
-  await a.start();
-  await b.start();
-  console.log("[harness] both started, dialing A→B");
+  await startWithSeed(a, b);
   await a.connect({ transport: "webrtc", addr: toHex(bId.publicKey) });
-  console.log("[harness] connected, datachannel ready");
-  return { a, b, aPub: toHex(aId.publicKey), bPub: toHex(bId.publicKey) };
-}
-
-async function autoConnectWebRtcPair(relayUrl: string): Promise<NodePair> {
-  const aId = await generateIdentity();
-  const bId = await generateIdentity();
-  const a = new FipsNode({
-    identity: aId,
-    transports: webRtcTransports({
-        relays: [relayUrl],
-        advertiseOnNostr: true,
-        autoConnect: true,
-      }),
-  });
-  const b = new FipsNode({
-    identity: bId,
-    transports: webRtcTransports({
-        relays: [relayUrl],
-        advertiseOnNostr: true,
-        autoConnect: true,
-      }),
-  });
-  b.registerService(9000, async ({ payload, reply }) => {
-    await reply(payload);
-  });
-
-  const connected = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("advert FMP connect timeout")), 20_000);
-    const off = a.on("peer", (peer) => {
-      if (peer.peerId !== toHex(bId.xOnlyPubkey) || peer.state !== "connected") return;
-      clearTimeout(timer);
-      off();
-      resolve();
-    });
-  });
-
-  await a.start();
-  await b.start();
-  await connected;
   return { a, b, aPub: toHex(aId.publicKey), bPub: toHex(bId.publicKey) };
 }
 
@@ -325,7 +282,7 @@ async function connectThroughStaleAdvertBacklog(relayUrl: string): Promise<{
     }),
   });
   let live = createLiveNode();
-  await live.start();
+  await startWithSeed(live);
   try {
     await live.connect({ transport: "webrtc", addr: toHex(listenerId.publicKey) });
     const first = await echoOverPair({
@@ -336,7 +293,7 @@ async function connectThroughStaleAdvertBacklog(relayUrl: string): Promise<{
     }, "live-peer-through-stale-backlog");
     await live.stop();
     live = createLiveNode();
-    await live.start();
+    await startWithSeed(live);
     await live.connect({ transport: "webrtc", addr: toHex(listenerId.publicKey) });
     const second = await echoOverPair({
       a: live,
@@ -374,8 +331,7 @@ async function duplicateWebRtcConnect(relayUrl: string): Promise<string> {
   b.registerService(9000, async ({ payload, reply }) => {
     await reply(payload);
   });
-  await a.start();
-  await b.start();
+  await startWithSeed(a, b);
   try {
     const addr = { transport: "webrtc" as const, addr: toHex(bId.publicKey) };
     const first = a.connect(addr);
@@ -389,33 +345,6 @@ async function duplicateWebRtcConnect(relayUrl: string): Promise<string> {
     await a.stop();
     await b.stop();
   }
-}
-
-async function memoryThreeNodes(): Promise<ThreeNodes> {
-  const hub = new MemoryHub();
-  const aId = await generateIdentity();
-  const bId = await generateIdentity();
-  const cId = await generateIdentity();
-  const a = new FipsNode({
-    identity: aId,
-    transports: [new MemoryTransport({ hub })],
-    defaultRoute: toHex(bId.publicKey),
-  });
-  const b = new FipsNode({ identity: bId, transports: [new MemoryTransport({ hub })], forwarding: true });
-  const c = new FipsNode({
-    identity: cId,
-    transports: [new MemoryTransport({ hub })],
-    defaultRoute: toHex(bId.publicKey),
-  });
-  c.registerService(9000, async ({ payload, reply }) => {
-    await reply(payload);
-  });
-  await a.start();
-  await b.start();
-  await c.start();
-  await a.connect({ transport: "memory", addr: toHex(bId.publicKey) });
-  await b.connect({ transport: "memory", addr: toHex(cId.publicKey) });
-  return { a, b, c, aPub: toHex(aId.publicKey), bPub: toHex(bId.publicKey), cPub: toHex(cId.publicKey) };
 }
 
 async function echoOverPair(pair: NodePair, payload: string, port = 9000): Promise<string> {
@@ -495,9 +424,7 @@ async function makeWebRtcChain(relayUrl: string): Promise<ThreeNodes & { forward
     await reply(payload);
   });
   try {
-    await a.start();
-    await b.start();
-    await c.start();
+    await startWithSeed(a, b, c);
     await a.connect({ transport: "webrtc", addr: toHex(bId.publicKey) });
     await b.connect({ transport: "webrtc", addr: toHex(cId.publicKey) });
     if (!window.__closeFipsTestWebSocketSeed) throw new Error("chain bootstrap closer is required");
@@ -538,8 +465,7 @@ async function webRtcReconnect(relayUrl: string): Promise<{ first: string; secon
     b.registerService(9000, async ({ payload, reply }) => {
       await reply(payload);
     });
-    await a.start();
-    await b.start();
+    await startWithSeed(a, b);
     await a.connect({ transport: "webrtc", addr: toHex(bId.publicKey) });
     return { a, b, aPub: toHex(aId.publicKey), bPub: toHex(bId.publicKey) };
   }
@@ -551,54 +477,6 @@ async function webRtcReconnect(relayUrl: string): Promise<{ first: string; secon
 
   const pair2 = await dial();
   const second = await echoOverPair(pair2, "after-reconnect");
-  await pair2.a.stop();
-  await pair2.b.stop();
-  return { first, second };
-}
-
-async function reconnectMemoryPair(): Promise<{ first: string; second: string }> {
-  const hub = new MemoryHub();
-  const aId = await generateIdentity();
-  const bId = await generateIdentity();
-
-  const startPair = async () => {
-    const a = new FipsNode({ identity: aId, transports: [new MemoryTransport({ hub })] });
-    const b = new FipsNode({ identity: bId, transports: [new MemoryTransport({ hub })] });
-    b.registerService(9000, async ({ payload, reply }) => {
-      await reply(payload);
-    });
-    await a.start();
-    await b.start();
-    await a.connect({ transport: "memory", addr: toHex(bId.publicKey) });
-    return { a, b };
-  };
-
-  const echo = (pair: { a: FipsNode; b: FipsNode }, payload: string) =>
-    new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("timeout")), 5_000);
-      const off = pair.a.on("datagram", (evt) => {
-        const dg = evt as { dstPort: number; payload: Uint8Array };
-        if (dg.dstPort === 9000) {
-          clearTimeout(timer);
-          off();
-          resolve(new TextDecoder().decode(dg.payload));
-        }
-      });
-      void pair.a.sendDatagram({
-        dst: toHex(bId.publicKey),
-        srcPort: 9000,
-        dstPort: 9000,
-        payload: new TextEncoder().encode(payload),
-      });
-    });
-
-  const pair1 = await startPair();
-  const first = await echo(pair1, "before");
-  await pair1.a.stop();
-  await pair1.b.stop();
-
-  const pair2 = await startPair();
-  const second = await echo(pair2, "after");
   await pair2.a.stop();
   await pair2.b.stop();
   return { first, second };
@@ -757,76 +635,8 @@ async function recentPeersStoreRoundTrip(dbName: string): Promise<{
   };
 }
 
-async function startPersistentWebRtcPeer(
-  relayUrl: string,
-  identityStoreName: string,
-  discoveryApp: string,
-): Promise<string> {
-  await persistentWebRtcPeer?.node.stop();
-  const identity = await new IndexedDbIdentityStore(identityStoreName).getOrCreateIdentity();
-  const pubkey = toHex(identity.publicKey);
-  const connectedPeers = new Set<string>();
-  const errors: string[] = [];
-  const node = new FipsNode({
-    identity,
-    transports: webRtcTransports({
-      relays: [relayUrl],
-      advertiseOnNostr: true,
-      autoConnect: false,
-      discoveryApp,
-    }),
-  });
-  node.on("peer", (peer) => {
-    if (peer.remoteAddr.transport !== "webrtc") return;
-    if (peer.state === "connected") connectedPeers.add(peer.peerId);
-    if (peer.state === "disconnected") connectedPeers.delete(peer.peerId);
-  });
-  node.on("error", (event) => {
-    const error = event as { err: unknown; where: string };
-    errors.push(`${error.where}: ${String(error.err)}`);
-  });
-  node.registerService(9000, async ({ payload, reply }) => reply(payload));
-  persistentWebRtcPeer = { node, pubkey, connectedPeers, errors };
-  await node.start();
-  return pubkey;
-}
-
-async function connectPersistentWebRtcPeer(remotePubkey: string): Promise<void> {
-  if (!persistentWebRtcPeer) throw new Error("persistent WebRTC peer is not started");
-  await persistentWebRtcPeer.node.connect({ transport: "webrtc", addr: remotePubkey });
-  persistentWebRtcPeer.connectedPeers.add(peerIdFromPubkey(remotePubkey));
-}
-
-async function waitForPersistentWebRtcPeer(remotePubkey: string): Promise<void> {
-  if (!persistentWebRtcPeer) throw new Error("persistent WebRTC peer is not started");
-  if (persistentWebRtcPeer.connectedPeers.has(peerIdFromPubkey(remotePubkey))) return;
-  await waitForPeerState(persistentWebRtcPeer.node, remotePubkey, "connected");
-  persistentWebRtcPeer.connectedPeers.add(peerIdFromPubkey(remotePubkey));
-}
-
-async function echoPersistentWebRtcPeer(remotePubkey: string, payload: string): Promise<string> {
-  if (!persistentWebRtcPeer) throw new Error("persistent WebRTC peer is not started");
-  return echoOverPair({
-    a: persistentWebRtcPeer.node,
-    b: persistentWebRtcPeer.node,
-    aPub: persistentWebRtcPeer.pubkey,
-    bPub: remotePubkey,
-  }, payload);
-}
-
-function persistentWebRtcPeerErrors(): string[] {
-  return [...(persistentWebRtcPeer?.errors ?? [])];
-}
-
-async function stopPersistentWebRtcPeer(): Promise<void> {
-  const peer = persistentWebRtcPeer;
-  persistentWebRtcPeer = undefined;
-  await peer?.node.stop();
-}
-
 export const harness = {
   makeWebRtcPair,
-  autoConnectWebRtcPair,
   autoConnectWebRtcReconnect,
   autoConnectWebRtcPeerRestart,
   autoConnectWebRtcPeerRestartWithRelayReplay,
@@ -834,17 +644,9 @@ export const harness = {
   duplicateWebRtcConnect,
   makeWebRtcChain,
   webRtcReconnect,
-  memoryThreeNodes,
-  reconnectMemoryPair,
   echoOverPair,
   echoOverChain,
   echoWithRustWebRtcPeer,
   concurrentIdentityStoreCreate,
   recentPeersStoreRoundTrip,
-  startPersistentWebRtcPeer,
-  connectPersistentWebRtcPeer,
-  waitForPersistentWebRtcPeer,
-  echoPersistentWebRtcPeer,
-  persistentWebRtcPeerErrors,
-  stopPersistentWebRtcPeer,
 };

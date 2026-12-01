@@ -65,10 +65,13 @@ export function validateWebRtcSignal(
   if (message.expiresAtMs < ctx.nowMs) {
     throw new SignalValidationError("signal expired");
   }
+  if (message.expiresAtMs <= message.createdAtMs) {
+    throw new SignalValidationError("signal expiresAtMs must be after createdAtMs");
+  }
   if (message.createdAtMs > ctx.nowMs + 60_000) {
     throw new SignalValidationError("signal createdAtMs in future");
   }
-  if (typeof message.payload !== "object" || message.payload === null) {
+  if (typeof message.payload !== "object" || message.payload === null || Array.isArray(message.payload)) {
     throw new SignalValidationError("WebRTC negotiation payload must be an object");
   }
   const signal = message as WebRtcSignal;
@@ -92,7 +95,14 @@ function validateSignalBody(signal: WebRtcSignal): void {
     if (
       signal.payload.candidates.length > MAX_CANDIDATES
       || signal.payload.candidates.some(
-        (candidate) => candidate.candidate.length > MAX_CANDIDATE_LENGTH,
+        (candidate) =>
+          typeof candidate !== "object"
+          || candidate === null
+          || Array.isArray(candidate)
+          || typeof candidate.candidate !== "string"
+          || candidate.candidate.length > MAX_CANDIDATE_LENGTH
+          || (candidate.sdpMid != null && typeof candidate.sdpMid !== "string")
+          || (candidate.sdpMLineIndex != null && !Number.isInteger(candidate.sdpMLineIndex)),
       )
     ) {
       throw new SignalValidationError("candidate signal exceeds limits");

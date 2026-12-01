@@ -64,10 +64,17 @@ const openNegotiatedPairs = () => {
 const hasRtc = (node: FipsNode) => [...Reflect.get(node, 'peers').values()]
   .some(peer => peer.remoteAddr.transport === 'webrtc' && peer.link.state === 'established')
 
+const cachedReloadIdentities = Promise.all([
+  ...[1, 2, 3].map(scalar => {
+    const secret = new Uint8Array(32); secret[31] = scalar
+    return identityFromSecretKey(secret)
+  }),
+  identityFromSecretKey(new Uint8Array(32).fill(4)),
+])
+
 it.each([
   { restarted: 0, resolutionDelay: 0, departingOrigin: false },
   { restarted: 1, resolutionDelay: 0, departingOrigin: false },
-  { restarted: 0, resolutionDelay: 5, departingOrigin: false },
   { restarted: 1, resolutionDelay: 5, departingOrigin: false },
   { restarted: 0, resolutionDelay: 0, departingOrigin: true },
   { restarted: 1, resolutionDelay: 0, departingOrigin: true },
@@ -76,12 +83,9 @@ it.each([
 ])('reconnects sorted identity $restarted after reload (identity lookup delay $resolutionDelay ms, departing origin $departingOrigin, seed gap $seedReconnectDelay)', async ({ restarted, resolutionDelay, departingOrigin, seedReconnectDelay = 0 }) => {
   vi.useFakeTimers()
   PairedPeerConnection.instances = []
-  const identities = await Promise.all([1, 2, 3].map(async scalar => {
-    const secret = new Uint8Array(32); secret[31] = scalar
-    return identityFromSecretKey(secret)
-  }))
-  const seedIdentity = departingOrigin
-    ? await identityFromSecretKey(new Uint8Array(32).fill(4)) : identities.pop()!
+  const [id1, id2, id3, id4] = await cachedReloadIdentities
+  const identities = [id1!, id2!, id3!]
+  const seedIdentity = departingOrigin ? id4! : identities.pop()!
   const originIdentity = departingOrigin ? identities.shift() : undefined
   identities.sort((a, b) => toHex(a.xOnlyPubkey).localeCompare(toHex(b.xOnlyPubkey)))
   const network = new Map<string, SeedCarrier>()

@@ -113,7 +113,11 @@ export class DirectFspTransportReassembler {
       entry.receivedBytes += payload.length;
       entry.missingFragments -= 1;
     }
-    if (entry.missingFragments !== 0 || entry.receivedBytes !== header.totalLen) return undefined;
+    if (entry.missingFragments !== 0) return undefined;
+    if (entry.receivedBytes !== header.totalLen) {
+      this.entries.delete(key);
+      return undefined;
+    }
     const record = new Uint8Array(header.totalLen);
     let offset = 0;
     for (const part of entry.fragments) {

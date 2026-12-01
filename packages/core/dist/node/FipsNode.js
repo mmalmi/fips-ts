@@ -86,7 +86,7 @@ export class FipsNode {
             getPeerByNodeAddr: (nodeAddrHex) => this.peersByNodeAddr.get(nodeAddrHex),
             sendLinkMessage: (peer, msgType, payload) => this.sendLinkMessage(peer, msgType, payload),
             connectKnownPeer: (transport, remoteAddr, remotePubkey) => this.connectKnownPeer(transport, remoteAddr, remotePubkey),
-            handleLocalSession: (peer, srcNodeAddr, payload) => this.sessionManager.handleFromPeer(peer, srcNodeAddr, payload),
+            handleLocalSession: (peer, srcNodeAddr, payload) => this.sessionManager.handleFromPeerChecked(peer, srcNodeAddr, payload),
             emitError: (error, where) => this.emit("error", { err: error, where }),
             isStarted: () => this.started,
         });

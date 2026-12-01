@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FipsNode, LinkMessageType, decodeLookupRequest, identityFromSecretKey, nodeAddrToHex, toHex,
   type LinkNegotiationMessage, type Transport, type TransportAddress, type TransportContext,
 } from '../src/index.js';
 import type { LearnedRouteTable } from '../src/node/LearnedRouteTable.js';
+
+afterEach(() => vi.useRealTimers());
+
+const baseIdentities = Promise.all([11, 12, 13, 14].map(value =>
+  identityFromSecretKey(new Uint8Array(32).fill(value))));
 
 class MemoryTransport implements Transport {
   context?: TransportContext;
@@ -37,11 +42,11 @@ class MemoryTransport implements Transport {
 
 async function setup(maxWebSocketFrameBytes?: number, legacyWebSocketHop = false) {
   const network = new Map<string, MemoryTransport>();
-  const nodes = await Promise.all([11, 12, 13, 14].map(async value => {
-    const identity = await identityFromSecretKey(new Uint8Array(32).fill(value));
+  const identities = await baseIdentities;
+  const nodes = await Promise.all(identities.map(async (identity, index) => {
     const webrtc = new MemoryTransport('webrtc', 1200, network);
     const websocket = new MemoryTransport('websocket', 1400, network,
-      legacyWebSocketHop && value === 12 ? undefined : maxWebSocketFrameBytes, maxWebSocketFrameBytes ?? 1400);
+      legacyWebSocketHop && index === 1 ? undefined : maxWebSocketFrameBytes, maxWebSocketFrameBytes ?? 1400);
     const udp = new MemoryTransport('udp', 1280, network);
     const node = new FipsNode({ identity, transports: [webrtc, websocket, udp], forwarding: true, routingMode: 'reply_learned' });
     await node.start();
@@ -58,33 +63,41 @@ const signal = (size: number): LinkNegotiationMessage => ({
 
 describe('routed signaling MTU', () => {
   it('rejects a record that exceeds a downstream bottleneck hidden behind a wide first hop', async () => {
+    vi.useFakeTimers();
     const { nodes: [source, narrow, , destination], close } = await setup(4096);
     const target = toHex(destination.node.identity.publicKey);
     try {
       await source.node.connect({ transport: 'websocket', addr: toHex(narrow.node.identity.publicKey) });
       await narrow.node.connect({ transport: 'udp', addr: target });
       await source.webrtc.context!.sendLinkNegotiation!(target, signal(50));
-      await vi.waitFor(() => expect(destination.webrtc.offers).toHaveLength(1));
-      await expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(1100))).rejects.toThrow('no route');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(destination.webrtc.offers).toHaveLength(1);
+      const rejected = expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(1100))).rejects.toThrow('no route');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejected;
       expect(source.websocket.packets.every(length => length <= 1280)).toBe(true);
       expect(narrow.udp.packets.every(length => length <= 1280)).toBe(true);
     } finally { await close(); }
-  }, 10_000);
+  });
 
   it('does not assume that a legacy WebSocket path advertising 1400 supports a larger record', async () => {
+    vi.useFakeTimers();
     const { nodes: [source, legacy, , destination], close } = await setup(4096, true);
     const target = toHex(destination.node.identity.publicKey);
     try {
       await source.node.connect({ transport: 'websocket', addr: toHex(legacy.node.identity.publicKey) });
       await legacy.node.connect({ transport: 'websocket', addr: target });
       await source.webrtc.context!.sendLinkNegotiation!(target, signal(50));
-      await vi.waitFor(() => expect(destination.webrtc.offers).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(destination.webrtc.offers).toHaveLength(1);
       // Its wire could carry 4096, but the old peer only verifies 1400 in lookup.
       // Enabling larger records needs a truthful capacity advertisement first.
-      await expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(2560))).rejects.toThrow('no route');
+      const rejected = expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(2560))).rejects.toThrow('no route');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejected;
       expect(source.websocket.packets.every(length => length <= 1400)).toBe(true);
     } finally { await close(); }
-  }, 10_000);
+  });
 
   it('retains the downstream bottleneck and selects the successful size-qualified lookup route', async () => {
     const { nodes: [source, narrow, wide, destination], close } = await setup(4096);
@@ -180,31 +193,40 @@ describe('routed signaling MTU', () => {
   });
 
   it('fails without emitting an oversized packet when no compatible carrier exists', async () => {
+    vi.useFakeTimers();
     const { nodes: [source, hop, , destination], close } = await setup();
     const target = toHex(destination.node.identity.publicKey);
     try {
       await source.node.connect({ transport: 'webrtc', addr: toHex(hop.node.identity.publicKey) });
       await hop.node.connect({ transport: 'websocket', addr: target });
       await source.webrtc.context!.sendLinkNegotiation!(target, signal(50));
-      await vi.waitFor(() => expect(destination.webrtc.offers).toHaveLength(1));
-      await expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(993))).rejects.toThrow('no route');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(destination.webrtc.offers).toHaveLength(1);
+      const rejected = expect(source.webrtc.context!.sendLinkNegotiation!(target, signal(993))).rejects.toThrow('no route');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejected;
       expect(source.webrtc.packets.every(length => length <= 1200)).toBe(true);
     } finally { await close(); }
   });
 
   it('selects a compatible onward route at an intermediate node too', async () => {
+    vi.useFakeTimers();
     const { nodes: [source, middle, wide, destination], close } = await setup();
     const target = toHex(destination.node.identity.publicKey);
     try {
       await source.node.connect({ transport: 'websocket', addr: toHex(middle.node.identity.publicKey) });
       await middle.node.connect({ transport: 'webrtc', addr: target });
       await source.webrtc.context!.sendLinkNegotiation!(target, signal(50));
-      await vi.waitFor(() => expect(destination.webrtc.offers).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(destination.webrtc.offers).toHaveLength(1);
       await middle.node.connect({ transport: 'websocket', addr: toHex(wide.node.identity.publicKey) });
       await wide.node.connect({ transport: 'websocket', addr: target });
       const offer = signal(993);
-      await source.webrtc.context!.sendLinkNegotiation!(target, offer);
-      await vi.waitFor(() => expect(destination.webrtc.offers).toContainEqual(offer));
+      const sendPromise = source.webrtc.context!.sendLinkNegotiation!(target, offer);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await sendPromise;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(destination.webrtc.offers).toContainEqual(offer);
       expect(middle.webrtc.packets.every(length => length <= 1200)).toBe(true);
       expect(middle.websocket.packets.some(length => length > 1200)).toBe(true);
     } finally { await close(); }

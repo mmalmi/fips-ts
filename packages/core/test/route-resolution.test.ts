@@ -450,6 +450,7 @@ describe("FipsNode on-demand route resolution", () => {
   }, 15_000);
 
   it("releases the first datagram when a retry gains a newly connected transit peer", async () => {
+    vi.useFakeTimers();
     const guest = await identityFromSecretKey(new Uint8Array(32).fill(0x35));
     const host = await identityFromSecretKey(new Uint8Array(32).fill(0x36));
     const sibling = await identityFromSecretKey(new Uint8Array(32).fill(0x37));
@@ -511,15 +512,16 @@ describe("FipsNode on-demand route resolution", () => {
         dstPort: 8_081,
         payload: new TextEncoder().encode("first-packet"),
       });
-      await vi.waitFor(() => {
-        const reversePaths = (
-          hostNode as unknown as { routing: { lookupReversePaths: Map<string, unknown> } }
-        ).routing.lookupReversePaths;
-        expect(reversePaths.size).toBe(1);
-      });
+      void firstDatagram.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      const reversePaths = (
+        hostNode as unknown as { routing: { lookupReversePaths: Map<string, unknown> } }
+      ).routing.lookupReversePaths;
+      expect(reversePaths.size).toBe(1);
 
       await hostNode.connect({ transport: "webrtc-late", addr: toHex(transit.publicKey) });
       await transitNode.connect({ transport: "backhaul-late", addr: toHex(target.publicKey) });
+      await vi.advanceTimersByTimeAsync(3_000);
       await firstDatagram;
 
       expect(new TextDecoder().decode(received)).toBe("first-packet");

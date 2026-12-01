@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@fips/core": ["./packages/core/src/index.ts"],
+      "@fips/browser": ["./packages/browser/src/index.ts"],
+      "@fips/transport-ethernet": ["./packages/transport-ethernet/src/index.ts"],
+      "@fips/transport-memory": ["./packages/transport-memory/src/index.ts"],
+      "@fips/transport-webrtc": ["./packages/transport-webrtc/src/index.ts"],
+      "@fips/transport-websocket": ["./packages/transport-websocket/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "apps/demo/src/**/*.ts"
+  ]
+}

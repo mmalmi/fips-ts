@@ -24,10 +24,15 @@ interface RustFixture {
 test.setTimeout(180_000);
 
 test("Rust WebRTC sustains delivery past the report deadline and survives browser disconnect", async ({ page, context }) => {
+  const explicitlyEnabled = Boolean(process.env.FIPS_RS_FIXTURE_BIN || process.env.FIPS_RUN_RUST_E2E === "1");
+  test.skip(
+    !explicitlyEnabled,
+    "Set FIPS_RS_FIXTURE_BIN or FIPS_RUN_RUST_E2E=1 (or run pnpm test:e2e:rust) to execute Rust WebRTC interop",
+  );
   const manifest = rustManifestPath();
   test.skip(
-    !fs.existsSync(manifest),
-    `Rust FIPS checkout not found at ${manifest}; set FIPS_RS_ROOT to run this interop test`,
+    !process.env.FIPS_RS_FIXTURE_BIN && !fs.existsSync(manifest),
+    `Rust FIPS checkout not found at ${manifest}; set FIPS_RS_ROOT or FIPS_RS_FIXTURE_BIN to run this interop test`,
   );
 
   const rust = await startRustFixture(manifest);

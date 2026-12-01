@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha256";
 
 import { BinaryReader, BinaryWriter, writeU64le } from "../codec/binary.js";
-import { bytesEqual } from "../codec/hex.js";
+import { bytesEqual, toHex } from "../codec/hex.js";
 import { signSchnorr, verifySchnorr, type FipsIdentity } from "../identity/index.js";
 import { compareNodeAddr, type NodeAddr } from "../nodeaddr/index.js";
 
@@ -10,6 +10,7 @@ import { LinkMessageType } from "./link.js";
 export const TREE_ANNOUNCE_VERSION = 1;
 export const TREE_COORD_ENTRY_SIZE = 32;
 export const TREE_ANNOUNCE_MIN_PAYLOAD_SIZE = 99;
+export const MAX_TREE_ANCESTRY_LEN = 64;
 
 export interface TreeCoordEntry {
   nodeAddr: NodeAddr;
@@ -90,7 +91,7 @@ export function decodeTreeAnnouncePayload(payload: Uint8Array): TreeAnnounce {
   const timestamp = reader.u64le();
   const parent = reader.bytes(16);
   const count = reader.u16le();
-  if (count === 0 || reader.remaining !== count * TREE_COORD_ENTRY_SIZE + 64) {
+  if (count === 0 || count > MAX_TREE_ANCESTRY_LEN || reader.remaining !== count * TREE_COORD_ENTRY_SIZE + 64) {
     throw new Error("invalid TreeAnnounce ancestry length");
   }
   const ancestry: TreeCoordEntry[] = [];
@@ -118,13 +119,23 @@ export function verifyTreeAnnounce(announce: TreeAnnounce, peerPubkey: Uint8Arra
 export function validateTreeAnnounceSemantics(announce: TreeAnnounce): void {
   const first = announce.ancestry[0];
   if (!first) throw new Error("TreeAnnounce ancestry cannot be empty");
+  if (announce.ancestry.length > MAX_TREE_ANCESTRY_LEN) {
+    throw new Error("TreeAnnounce ancestry exceeds maximum depth");
+  }
+  if (first.sequence !== announce.sequence || first.timestamp !== announce.timestamp) {
+    throw new Error("TreeAnnounce self entry does not match declaration metadata");
+  }
   const isRoot = bytesEqual(first.nodeAddr, announce.parent);
   if (isRoot && announce.ancestry.length !== 1) throw new Error("invalid root ancestry");
   if (!isRoot && !bytesEqual(announce.ancestry[1]?.nodeAddr ?? new Uint8Array(), announce.parent)) {
     throw new Error("TreeAnnounce parent does not match ancestry");
   }
   const root = announce.ancestry.at(-1)!.nodeAddr;
+  const seen = new Set<string>();
   for (const entry of announce.ancestry) {
+    const key = toHex(entry.nodeAddr);
+    if (seen.has(key)) throw new Error("TreeAnnounce ancestry contains duplicate node");
+    seen.add(key);
     if (compareNodeAddr(entry.nodeAddr, root) < 0) {
       throw new Error("TreeAnnounce root is not the minimum ancestry address");
     }

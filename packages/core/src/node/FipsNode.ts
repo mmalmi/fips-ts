@@ -124,7 +124,7 @@ export class FipsNode {
       connectKnownPeer: (transport, remoteAddr, remotePubkey) =>
         this.connectKnownPeer(transport, remoteAddr, remotePubkey),
       handleLocalSession: (peer, srcNodeAddr, payload) =>
-        this.sessionManager.handleFromPeer(peer, srcNodeAddr, payload),
+        this.sessionManager.handleFromPeerChecked(peer, srcNodeAddr, payload),
       emitError: (error, where) => this.emit("error", { err: error, where }),
       isStarted: () => this.started,
     });

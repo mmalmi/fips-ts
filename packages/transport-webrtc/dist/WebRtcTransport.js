@@ -178,13 +178,17 @@ export class WebRtcTransport {
     async handleAdvert(event, advert, sourceRelayUrl) {
         if (this.stopping || !this.ctx)
             return;
-        for (const endpoint of advert.endpoints) {
-            if (endpoint.transport !== "webrtc" || !/^(02|03)[0-9a-fA-F]{64}$/.test(endpoint.addr))
+        const localXOnly = this.localPubkeyHex.slice(2).toLowerCase();
+        for (const endpoint of advert.endpoints.slice(0, 16)) {
+            if (!endpoint || typeof endpoint !== "object"
+                || endpoint.transport !== "webrtc"
+                || typeof endpoint.addr !== "string"
+                || !/^(02|03)[0-9a-fA-F]{64}$/.test(endpoint.addr))
                 continue;
             const remotePubkeyHex = endpoint.addr.toLowerCase();
             if (remotePubkeyHex.slice(2) !== event.pubkey.toLowerCase())
                 continue;
-            if (remotePubkeyHex === this.localPubkeyHex || !this.peerAllowed(remotePubkeyHex))
+            if (remotePubkeyHex.slice(2) === localXOnly || !this.peerAllowed(remotePubkeyHex))
                 continue;
             const peer = {
                 remoteAddr: { transport: this.type, addr: remotePubkeyHex },
@@ -195,7 +199,7 @@ export class WebRtcTransport {
             const previousCreatedAt = this.advertCache.createdAtSeconds(nodeAddrHex);
             const cached = this.advertCache.store(nodeAddrHex, peer, event);
             if (!cached)
-                continue;
+                break;
             if (previousCreatedAt !== undefined && event.created_at > previousCreatedAt) {
                 this.handleAdvertRefresh(remotePubkeyHex);
             }
@@ -206,6 +210,7 @@ export class WebRtcTransport {
                     this.fillAutoConnectSlots();
                 }, AUTO_CONNECT_SETTLE_MS);
             }
+            break;
         }
     }
     /** Replace the identities auto-connect dials first. Newly preferred peers are dialed at once. */
@@ -515,10 +520,6 @@ export class WebRtcTransport {
             await this.handleDuplicateSignal(valid, duplicate, remotePubkeyHex);
             return;
         }
-        const answeringDial = valid.kind === "answer" ? this.pendingDials.get(valid.negotiationId) : undefined;
-        if (answeringDial && answeringDial.remotePubkeyHex !== remotePubkeyHex) {
-            throw new Error("WebRTC answer identity mismatch");
-        }
         if (valid.kind === "offer") {
             const cached = this.signalCache.remember(valid, remotePubkeyHex);
             if (!cached)
@@ -527,8 +528,11 @@ export class WebRtcTransport {
             await this.processIncomingOffer(valid, remotePubkeyHex, cached);
             return;
         }
-        this.rememberSeenSignal(valid);
         const dial = this.pendingDials.get(valid.negotiationId);
+        if (dial && dial.remotePubkeyHex !== remotePubkeyHex) {
+            throw new Error(`WebRTC ${valid.kind} identity mismatch`);
+        }
+        this.rememberSeenSignal(valid);
         if (!dial)
             return;
         if (valid.kind === "answer") {

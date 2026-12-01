@@ -56,7 +56,7 @@ interface FipsRoutingConfig {
   getPeerByNodeAddr: (nodeAddrHex: string) => AdjacentPeer | undefined;
   sendLinkMessage: (peer: AdjacentPeer, msgType: number, payload: Uint8Array) => Promise<void>;
   connectKnownPeer: (transport: Transport, remoteAddr: TransportAddress, remotePubkey: Uint8Array) => Promise<void>;
-  handleLocalSession: (peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array) => Promise<void>;
+  handleLocalSession: (peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array) => Promise<void | boolean>;
   emitError: (error: Error, where: string) => void;
   isStarted: () => boolean;
 }
@@ -226,26 +226,36 @@ export class FipsRouting {
     const datagram = parseSessionDatagramPayload(payload);
     this.cfg.assertNodeAllowed?.(datagram.srcAddr);
     this.cfg.assertNodeAllowed?.(datagram.destAddr);
-    this.cacheSessionCoordinates(datagram);
     if (bytesEqual(datagram.destAddr, this.cfg.identity.nodeAddr)) {
+      const phase = datagram.payload.length > 0 ? datagram.payload[0]! & 0x0f : -1;
       if (this.debugEnabled) {
         this.cfg.logger.debug("session datagram delivered locally", nodeAddrToHex(datagram.srcAddr),
-          "phase", datagram.payload[0]! & 0x0f, "bytes", datagram.payload.length);
+          "phase", phase, "bytes", datagram.payload.length);
       }
-      await this.cfg.handleLocalSession(peer, datagram.srcAddr, datagram.payload);
-      return;
-    }
-    if (!this.cfg.forwarding) {
-      this.cfg.logger.warn("dropping SessionDatagram; forwarding=false");
+      // SessionSetup (phase 1) is unauthenticated: only seed missing srcCoords
+      // so a spoofed setup cannot overwrite known coordinates, and never cache
+      // untrusted destCoords for our own identity.
+      if (phase === 1) {
+        this.cacheSessionCoordinates(datagram, { localOnly: true, preserveExisting: true });
+      }
+      const authenticated = await this.cfg.handleLocalSession(peer, datagram.srcAddr, datagram.payload);
+      if (authenticated !== false && (phase === 0 || phase === 2)) {
+        this.cacheSessionCoordinates(datagram, { localOnly: true });
+      }
       return;
     }
     if (datagram.ttl <= 1) {
       this.cfg.logger.warn("dropping SessionDatagram; ttl exhausted");
       return;
     }
+    this.cacheSessionCoordinates(datagram);
+    if (!this.cfg.forwarding) {
+      this.cfg.logger.warn("dropping SessionDatagram; forwarding=false");
+      return;
+    }
     if (this.debugEnabled) {
       this.cfg.logger.debug("session datagram forwarded", nodeAddrToHex(datagram.srcAddr),
-        nodeAddrToHex(datagram.destAddr), "phase", datagram.payload[0]! & 0x0f,
+        nodeAddrToHex(datagram.destAddr), "phase", datagram.payload.length > 0 ? datagram.payload[0]! & 0x0f : -1,
         "bytes", datagram.payload.length, "ttl", datagram.ttl);
     }
     datagram.ttl -= 1;
@@ -493,31 +503,38 @@ export class FipsRouting {
     if (parentChanged || wasClient || wasTreePeer !== isTreePeer) await this.bloomRouting.sendAll();
   }
 
-  private cacheSessionCoordinates(datagram: SessionDatagram): void {
+  private cacheSessionCoordinates(
+    datagram: SessionDatagram,
+    options: { localOnly?: boolean; preserveExisting?: boolean } = {},
+  ): void {
+    if (datagram.payload.length < 2) return;
     const phase = datagram.payload[0]! & 0x0f;
     if (phase === 0 && (datagram.payload[1]! & FSP_FLAG_CP) === 0) return;
     try {
       if (phase === 1) {
         const setup = decodeSessionSetup(datagram.payload);
-        this.cacheCoordinates(datagram.srcAddr, setup.srcCoords);
-        this.cacheCoordinates(datagram.destAddr, setup.destCoords);
+        this.cacheCoordinates(datagram.srcAddr, setup.srcCoords, options.preserveExisting);
+        if (!options.localOnly) this.cacheCoordinates(datagram.destAddr, setup.destCoords, options.preserveExisting);
       } else if (phase === 2) {
         const ack = decodeSessionAck(datagram.payload);
-        this.cacheCoordinates(datagram.srcAddr, ack.srcCoords);
-        this.cacheCoordinates(datagram.destAddr, ack.destCoords);
+        this.cacheCoordinates(datagram.srcAddr, ack.srcCoords, options.preserveExisting);
+        if (!options.localOnly) this.cacheCoordinates(datagram.destAddr, ack.destCoords, options.preserveExisting);
       } else if (phase === 0) {
         const established = parseFspEstablished(datagram.payload, true);
-        this.cacheCoordinates(datagram.srcAddr, established.srcCoords ?? []);
-        this.cacheCoordinates(datagram.destAddr, established.destCoords ?? []);
+        this.cacheCoordinates(datagram.srcAddr, established.srcCoords ?? [], options.preserveExisting);
+        if (!options.localOnly) {
+          this.cacheCoordinates(datagram.destAddr, established.destCoords ?? [], options.preserveExisting);
+        }
       }
     } catch (error) {
       this.cfg.logger.warn("invalid FSP session coordinates", error);
     }
   }
 
-  private cacheCoordinates(nodeAddr: NodeAddr, coords: NodeAddr[]): void {
+  private cacheCoordinates(nodeAddr: NodeAddr, coords: NodeAddr[], preserveExisting = false): void {
     if (coords.length === 0 || !bytesEqual(coords[0]!, nodeAddr)) return;
     const key = nodeAddrToHex(nodeAddr);
+    if (preserveExisting && this.coordCache.has(key)) return;
     this.coordCache.delete(key);
     if (this.coordCache.size >= MAX_COORD_CACHE_ENTRIES) {
       const oldest = this.coordCache.keys().next().value as string | undefined;
@@ -684,11 +701,16 @@ export class FipsRouting {
 
   private async forwardLookupResponse(sourcePeer: AdjacentPeer, payload: Uint8Array): Promise<void> {
     const response = decodeLookupResponse(payload);
+    this.cfg.assertNodeAllowed?.(response.target);
     const reverseKey = lookupReverseKey(response.requestId, response.target);
     this.pruneLookupReversePaths(Date.now());
     const reverse = this.lookupReversePaths.get(reverseKey);
-    if (!reverse || reverse.peer === sourcePeer) {
+    if (!reverse || reverse.peer === sourcePeer || !reverse.forwardedNextHops.has(peerNodeKey(sourcePeer))) {
       this.cfg.logger.debug("lookup response not forwarded", nodeAddrToHex(response.target));
+      return;
+    }
+    if (!bytesEqual(response.targetCoords[0]!, response.target)) {
+      this.cfg.logger.warn("forwarded lookup response coordinates do not start at target", nodeAddrToHex(response.target));
       return;
     }
     const nextMtu = Math.min(response.pathMtu, frameCapacity(sourcePeer), frameCapacity(reverse.peer));

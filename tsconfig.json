@@ -4,6 +4,7 @@
     { "path": "./packages/core" },
     { "path": "./packages/transport-ethernet" },
     { "path": "./packages/transport-memory" },
+    { "path": "./packages/transport-websocket" },
     { "path": "./packages/transport-webrtc" },
     { "path": "./packages/browser" },
     { "path": "./apps/demo" }

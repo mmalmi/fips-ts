@@ -153,7 +153,7 @@ export class VirtualEthernetTransport {
             return;
         const destination = frame.subarray(0, 6);
         const source = frame.subarray(6, 12);
-        if (bytesEqual(source, this.localMac))
+        if (bytesEqual(source, this.localMac) || isZeroMac(source) || (source[0] & 0x01) !== 0)
             return;
         if (!bytesEqual(destination, this.localMac) && !bytesEqual(destination, BROADCAST_BYTES)) {
             return;
@@ -215,6 +215,8 @@ export class VirtualEthernetTransport {
             return;
         }
         if (bytesEqual(publicKey.subarray(1), this.ctx.localIdentity.xOnlyPubkey))
+            return;
+        if (this.ctx.allowPeer?.(publicKey) === false)
             return;
         const mac = formatMac(source);
         const pubkeyHex = toHex(publicKey);

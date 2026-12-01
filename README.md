@@ -37,12 +37,16 @@ docs/                      Architecture, rust-compat, signal protocol
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev               # open http://127.0.0.1:5173
-pnpm test:unit         # vitest unit/interop tests
-pnpm test:e2e          # 7 playwright tests (chromium)
+pnpm typecheck         # single-pass workspace typecheck
+pnpm build             # tsc -b across all packages + demo bundle
+pnpm test:unit         # unified vitest unit suite (all 5 packages)
+pnpm test:e2e          # parallel chromium playwright tests
+pnpm release:check     # typecheck + unit + deterministic build + e2e + archive verification
 
-# Optional: live Rust ↔ TS Noise interop (needs the Nostr VPN FIPS checkout at ~/src/fips)
+# Optional: live Rust ↔ TS interop (needs the Nostr VPN FIPS checkout at ~/src/fips)
 cargo build --release --manifest-path interop/rust-bridge/Cargo.toml
-pnpm --filter '@fips/core' test:unit  # the interop tests now run
+pnpm test:interop      # opt-in Rust bridge interop tests
+pnpm test:e2e:rust     # opt-in Chromium ↔ Rust WebRTC interop test
 ```
 
 ## Architecture

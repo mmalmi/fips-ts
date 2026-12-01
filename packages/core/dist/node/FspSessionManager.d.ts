@@ -54,6 +54,8 @@ export declare class FspSessionManager {
     sendReceiverReports(): Promise<void>;
     sendLinkNegotiation(remotePubkeyHex: string, message: LinkNegotiationMessage): Promise<void>;
     handleFromPeer(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array): Promise<void>;
+    /** Returns true only when the frame cryptographically authenticated its sender. */
+    handleFromPeerChecked(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array): Promise<boolean>;
     private handleSessionAck;
     private recoverMissingSession;
     private handleEstablished;
@@ -64,6 +66,7 @@ export declare class FspSessionManager {
     private createResponderSetup;
     private handleSessionSetup;
     private handleSessionMsg3;
+    private verifyMsg3RemoteKey;
     private queueEarlyEstablishedRecord;
     private drainEarlyEstablishedRecords;
     private replaceRestartedSession;
@@ -75,6 +78,11 @@ export declare class FspSessionManager {
     private rejectSessionSetup;
     private clearSetupWaiter;
     private closeSessionHandles;
+    private pendingInboundCount;
+    private armInboundTimer;
+    private clearInboundTimer;
+    private armPendingResponderTimer;
+    private clearPendingResponderTimer;
     private syncSessionRemoteKey;
     private indexSession;
     private unindexSession;

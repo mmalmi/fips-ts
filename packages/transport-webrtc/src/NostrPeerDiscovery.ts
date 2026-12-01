@@ -12,6 +12,10 @@ export const FIPS_PROTOCOL_VERSION = "1";
 export const DEFAULT_FIPS_ADVERT_TTL_MS = 60 * 60 * 1_000;
 const RELAY_OPERATION_WARMUP_MS = 1_500;
 const MAX_VERIFIED_EVENT_SIGS = 512;
+const MAX_ADVERT_CONTENT_CHARS = 16 * 1_024;
+const MAX_ADVERT_TAGS = 64;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const HEX_128_RE = /^[0-9a-f]{128}$/;
 
 export interface FipsAdvertContent {
   identifier: typeof FIPS_ADVERT_IDENTIFIER;
@@ -95,7 +99,8 @@ export class NostrPeerDiscovery {
   ): Promise<() => void> {
     if (this.stopped) throw new Error("Peer discovery is stopped");
     const deliver = (event: NostrEvent, source: string): void => {
-      if (this.stopped || event.kind !== FIPS_ADVERT_KIND
+      if (this.stopped || !isValidAdvertEvent(event)
+        || event.kind !== FIPS_ADVERT_KIND
         || tagValue(event, "d") !== this.discoveryApp
         || tagValue(event, "protocol") !== this.discoveryApp
         || (extraFilter.authors && !extraFilter.authors.includes(event.pubkey))) return;
@@ -108,7 +113,8 @@ export class NostrPeerDiscovery {
       try {
         advert = JSON.parse(event.content) as FipsAdvertContent;
       } catch { return; }
-      if (!advert || advert.identifier !== FIPS_ADVERT_IDENTIFIER
+      if (!advert || typeof advert !== "object" || Array.isArray(advert)
+        || advert.identifier !== FIPS_ADVERT_IDENTIFIER
         || advert.version !== 1 || !Array.isArray(advert.endpoints)) return;
       if (!this.verifyCachedEvent(event)) return;
       cb(event, advert, source);
@@ -199,4 +205,18 @@ function normalizeDiscoveryApp(app: string | undefined): string {
 
 function tagValue(event: NostrEvent, tagName: string): string | undefined {
   return event.tags.find((tag) => tag[0] === tagName)?.[1];
+}
+
+function isValidAdvertEvent(value: unknown): value is NostrEvent {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const event = value as Record<string, unknown>;
+  return typeof event.id === "string" && HEX_64_RE.test(event.id)
+    && typeof event.pubkey === "string" && HEX_64_RE.test(event.pubkey)
+    && typeof event.sig === "string" && HEX_128_RE.test(event.sig)
+    && typeof event.content === "string" && event.content.length <= MAX_ADVERT_CONTENT_CHARS
+    && Number.isSafeInteger(event.created_at)
+    && Number.isSafeInteger(event.kind)
+    && Array.isArray(event.tags)
+    && event.tags.length <= MAX_ADVERT_TAGS
+    && event.tags.every((tag) => Array.isArray(tag) && tag.every((item) => typeof item === "string"));
 }

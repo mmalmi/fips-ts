@@ -106,6 +106,14 @@ export class BloomRouting {
 
   async handle(peer: AdjacentPeer, payload: Uint8Array): Promise<void> {
     const announce = decodeFilterAnnouncePayload(payload);
+    if (announce.filter.hashCount !== this.selfFilter.hashCount) {
+      this.cfg.logger.warn(
+        "filter announce rejected with unexpected hash count",
+        peerNodeKey(peer),
+        announce.filter.hashCount,
+      );
+      return;
+    }
     if (announce.sequence <= (peer.inboundFilterSequence ?? 0n)) return;
     const ones = announce.filter.countOnes();
     const fpr = (ones / announce.filter.numBits) ** announce.filter.hashCount;

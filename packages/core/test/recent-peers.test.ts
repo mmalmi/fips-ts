@@ -5,18 +5,16 @@ import {
   RECENT_PEERS_MAX_PEERS,
   createRecentPeers,
   encodeNpub,
-  identityFromSecretKey,
   observeAuthenticatedPeer,
   parseRecentPeers,
   pruneRecentPeers,
   type RecentPeers,
 } from "../src/index.js";
 
-async function npubFor(seed: number): Promise<string> {
-  const secretKey = new Uint8Array(32);
-  new DataView(secretKey.buffer).setUint32(28, seed + 1, false);
-  const identity = await identityFromSecretKey(secretKey);
-  return encodeNpub(identity.xOnlyPubkey);
+function npubFor(seed: number): string {
+  const xOnly = new Uint8Array(32);
+  new DataView(xOnly.buffer).setUint32(28, seed + 1, false);
+  return encodeNpub(xOnly);
 }
 
 describe("RecentPeers", () => {

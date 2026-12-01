@@ -50,17 +50,19 @@ class WirePeer implements Transport {
 }
 
 const nodes: FipsNode[] = [];
-afterEach(async () => { await Promise.all(nodes.splice(0).map(node => node.stop())); });
-async function identities() {
-  const ids = await Promise.all([1, 2, 3, 4].map(n => {
-    const secret = new Uint8Array(32); secret[31] = n;
-    return identityFromSecretKey(secret);
-  }));
-  return ids.sort((a, b) => toHex(a.nodeAddr).localeCompare(toHex(b.nodeAddr)));
-}
+afterEach(async () => {
+  await Promise.all(nodes.splice(0).map(node => node.stop()));
+  vi.useRealTimers();
+});
+const cachedIdentities = Promise.all([1, 2, 3, 4].map(n => {
+  const secret = new Uint8Array(32); secret[31] = n;
+  return identityFromSecretKey(secret);
+})).then(ids => ids.sort((a, b) => toHex(a.nodeAddr).localeCompare(toHex(b.nodeAddr))));
+function identities() { return cachedIdentities; }
 
 describe("strict clients on authenticated wire", () => {
   it.each([false, true, "namespaced"] as const)("never publishes ancestry to a modern=%s peer, including after restart", async modern => {
+    vi.useFakeTimers();
     const [contact, own, seed, anonymous] = await identities();
     for (const identity of [own, anonymous]) {
       const transport = new WirePeer(seed, modern);
@@ -75,18 +77,20 @@ describe("strict clients on authenticated wire", () => {
         const privateAncestor = identity === anonymous ? own : contact;
         inherited.updatePeer(privateAncestor.nodeAddr, new TreeState(privateAncestor).announce());
         transport.announce(0x10, encodeTreeAnnounce(inherited.announce()).subarray(1));
-        await vi.waitFor(() => expect((node as any).routing.treeState.coords).toContainEqual(privateAncestor.nodeAddr));
+        await vi.advanceTimersByTimeAsync(0);
+        expect((node as any).routing.treeState.coords).toContainEqual(privateAncestor.nodeAddr);
         expect(transport.frames.filter(f => f.msgType === 0x10 || f.msgType === 0x20)).toEqual([]);
+        await vi.advanceTimersByTimeAsync(150);
         if (modern === "namespaced") {
-          await vi.waitFor(() => expect(transport.frames.some(f => f.msgType === 0xe0 && f.payload[9] === 3)).toBe(true));
+          expect(transport.frames.some(f => f.msgType === 0xe0 && f.payload[9] === 3)).toBe(true);
           expect(transport.frames.some(f => f.msgType === 0x53)).toBe(false);
           for (const frame of transport.frames.filter(f => f.msgType === 0xe0 && f.payload[9] === 3)) {
             expect(frame.payload).toHaveLength(18);
           }
         } else {
-          await vi.waitFor(() => expect(transport.frames.some(f => f.msgType === 0x53)).toBe(true));
-          if (modern) await vi.waitFor(() => expect(transport.frames.some(f => f.msgType === 0x52)).toBe(true));
-          else await vi.waitFor(() => expect(transport.frames.filter(f => f.msgType === 0x53).length).toBeGreaterThan(1));
+          expect(transport.frames.some(f => f.msgType === 0x53)).toBe(true);
+          if (modern) expect(transport.frames.some(f => f.msgType === 0x52)).toBe(true);
+          else expect(transport.frames.filter(f => f.msgType === 0x53).length).toBeGreaterThan(1);
         }
         const firstCapability = transport.frames.find(f => [0xe0, 0x52, 0x53].includes(f.msgType));
         expect(firstCapability?.msgType).toBe(0xe0);
@@ -100,14 +104,16 @@ describe("strict clients on authenticated wire", () => {
   });
 
   it("leaves ordinary router tree and filter publication enabled", async () => {
+    vi.useFakeTimers();
     const [identity, remote] = await identities();
     const transport = new WirePeer(remote, false);
     const node = new FipsNode({ identity, transports: [transport], forwarding: true });
     nodes.push(node);
     await node.start();
     await node.connect({ transport: transport.type, addr: toHex(remote.publicKey) });
-    await vi.waitFor(() => expect(transport.frames.some(f => f.msgType === 0x10)).toBe(true));
-    await vi.waitFor(() => expect(transport.frames.some(f => f.msgType === 0x20)).toBe(true));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(transport.frames.some(f => f.msgType === 0x10)).toBe(true);
+    expect(transport.frames.some(f => f.msgType === 0x20)).toBe(true);
     expect(transport.frames.some(f => f.msgType === 0x52 || f.msgType === 0x53)).toBe(false);
   });
 

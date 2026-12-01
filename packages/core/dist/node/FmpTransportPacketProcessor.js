@@ -84,31 +84,40 @@ export class FmpTransportPacketProcessor {
         if (!prepared)
             return;
         let { peer } = prepared;
-        const { peerEpochBeforeMsg1, replacedEstablishedInitiator, replacedHandshake, stageEstablishedInitiator } = prepared;
+        const { createdPeer, peerEpochBeforeMsg1, replacedEstablishedInitiator, replacedHandshake, stageEstablishedInitiator, } = prepared;
         let wasEstablished = replacedEstablishedInitiator || peer.link.state === "established";
         let result;
         let handshakeLink;
-        if (stageEstablishedInitiator || (peer.pendingResponderLink && peer.link.state !== "established")) {
-            result = this.stageResponderReplacement(peer, packet);
-            handshakeLink = peer.pendingResponderLink;
-            this.cfg.logger.debug("staged responder link for established initiator", remoteAddr.transport, remoteAddr.addr);
-        }
-        else if (peer.link.state === "established") {
-            try {
+        try {
+            if (stageEstablishedInitiator || (peer.pendingResponderLink && peer.link.state !== "established")) {
+                result = this.stageResponderReplacement(peer, packet);
+                handshakeLink = peer.pendingResponderLink;
+                this.cfg.logger.debug("staged responder link for established initiator", remoteAddr.transport, remoteAddr.addr);
+            }
+            else if (peer.link.state === "established") {
+                try {
+                    result = peer.link.handleMsg1(packet, this.cfg.randomBytes);
+                    handshakeLink = peer.link;
+                }
+                catch (error) {
+                    if (!(error instanceof Error) || error.message !== "unexpected FMP Msg1 after establishment")
+                        throw error;
+                    result = this.stageResponderReplacement(peer, packet);
+                    handshakeLink = peer.pendingResponderLink;
+                    this.cfg.logger.debug("staged responder link after fresh authenticated Msg1", remoteAddr.transport, remoteAddr.addr);
+                }
+            }
+            else {
                 result = peer.link.handleMsg1(packet, this.cfg.randomBytes);
                 handshakeLink = peer.link;
             }
-            catch (error) {
-                if (!(error instanceof Error) || error.message !== "unexpected FMP Msg1 after establishment")
-                    throw error;
-                result = this.stageResponderReplacement(peer, packet);
-                handshakeLink = peer.pendingResponderLink;
-                this.cfg.logger.debug("staged responder link after fresh authenticated Msg1", remoteAddr.transport, remoteAddr.addr);
-            }
         }
-        else {
-            result = peer.link.handleMsg1(packet, this.cfg.randomBytes);
-            handshakeLink = peer.link;
+        catch (error) {
+            if (createdPeer && this.cfg.peers.get(key) === peer) {
+                peer.link.close();
+                this.cfg.peers.delete(key);
+            }
+            throw error;
         }
         const reconciled = this.reconcileAuthenticatedMsg1({
             peer, result, handshakeLink, peerEpochBeforeMsg1, transport, remoteAddr, key, replacedHandshake, wasEstablished,
@@ -234,6 +243,7 @@ export class FmpTransportPacketProcessor {
     }
     prepareMsg1Peer(transport, remoteAddr, key, initialPeer) {
         let peer = initialPeer;
+        let createdPeer = false;
         const peerEpochBeforeMsg1 = peer?.link.remoteEpoch?.slice();
         let replacedEstablishedInitiator = false;
         let replacedHandshake;
@@ -259,12 +269,20 @@ export class FmpTransportPacketProcessor {
         if (!peer) {
             peer = { pubkey: EMPTY_BYTES, pubkeyHex: "", remoteAddr, transport, link: this.newResponderLink() };
             this.cfg.peers.set(key, peer);
+            createdPeer = true;
         }
-        return { peer, peerEpochBeforeMsg1, replacedEstablishedInitiator, replacedHandshake, stageEstablishedInitiator };
+        return {
+            peer,
+            createdPeer,
+            peerEpochBeforeMsg1,
+            replacedEstablishedInitiator,
+            replacedHandshake,
+            stageEstablishedInitiator,
+        };
     }
     handleMsg2(transport, remoteAddr, addressedPeer, packet) {
         const msg2 = decodeFmpMsg2(packet);
-        const peer = this.matchMsg2Peer(msg2.receiverIdx);
+        const peer = this.matchMsg2Peer(transport, msg2.receiverIdx);
         if (!peer) {
             if (addressedPeer?.abandonedInitiatorSessionIdx === msg2.receiverIdx) {
                 addressedPeer.abandonedInitiatorSessionIdx = undefined;
@@ -352,10 +370,11 @@ export class FmpTransportPacketProcessor {
         else
             replay();
     }
-    matchMsg2Peer(receiverIdx) {
+    matchMsg2Peer(transport, receiverIdx) {
         let matched;
         for (const candidate of this.cfg.peers.values()) {
-            if (candidate.outgoingHandshake
+            if (candidate.transport === transport
+                && candidate.outgoingHandshake
                 && candidate.link.role === "initiator"
                 && candidate.link.localSessionIdx === receiverIdx) {
                 if (matched && matched !== candidate)
@@ -367,8 +386,12 @@ export class FmpTransportPacketProcessor {
     }
     retireDisplacedMsg2Peer(remoteAddr, peer) {
         const displaced = this.cfg.peers.get(transportAddressKey(remoteAddr));
-        if (!displaced || displaced === peer)
+        if (!displaced
+            || displaced === peer
+            || displaced.transport !== peer.transport
+            || !sameCompressedIdentity(displaced.pubkey, peer.pubkey)) {
             return;
+        }
         for (const [candidateKey, candidate] of this.cfg.peers) {
             if (candidate === displaced)
                 this.cfg.peers.delete(candidateKey);
@@ -489,20 +512,29 @@ export class FmpTransportPacketProcessor {
         }
     }
     rememberRemoteEpoch(remotePubkeyHex, epoch) {
+        const identity = identityKey(remotePubkeyHex);
+        if (!identity)
+            return;
         const encoded = toHex(epoch);
-        const history = this.remoteEpochHistory.get(remotePubkeyHex) ?? [];
+        const history = this.remoteEpochHistory.get(identity) ?? [];
         if (!history.includes(encoded)) {
             history.push(encoded);
             if (history.length > FMP_REMOTE_EPOCH_HISTORY_LIMIT)
                 history.shift();
         }
-        this.remoteEpochHistory.delete(remotePubkeyHex);
-        this.remoteEpochHistory.set(remotePubkeyHex, history);
+        this.remoteEpochHistory.delete(identity);
+        this.remoteEpochHistory.set(identity, history);
         if (this.remoteEpochHistory.size > MAX_REMOTE_EPOCH_PEERS) {
             // Keep replay protection for active peers. Inactive history stays bounded;
             // active identities may exceed the cache target only while still indexed.
+            const activeIdentities = new Set();
+            for (const pubkeyHex of this.cfg.peersByPubkey.keys()) {
+                const key = identityKey(pubkeyHex);
+                if (key)
+                    activeIdentities.add(key);
+            }
             for (const candidate of this.remoteEpochHistory.keys()) {
-                if (this.cfg.peersByPubkey.has(candidate))
+                if (activeIdentities.has(candidate))
                     continue;
                 this.remoteEpochHistory.delete(candidate);
                 if (this.remoteEpochHistory.size <= MAX_REMOTE_EPOCH_PEERS)
@@ -511,7 +543,8 @@ export class FmpTransportPacketProcessor {
         }
     }
     isRetiredRemoteEpoch(remotePubkeyHex, epoch) {
-        return this.remoteEpochHistory.get(remotePubkeyHex)?.includes(toHex(epoch)) ?? false;
+        const identity = identityKey(remotePubkeyHex);
+        return identity ? (this.remoteEpochHistory.get(identity)?.includes(toHex(epoch)) ?? false) : false;
     }
     rejectRetiredMsg2Peer(peer, remoteAddr) {
         peer.link.close();
@@ -519,7 +552,10 @@ export class FmpTransportPacketProcessor {
             if (candidate === peer)
                 this.cfg.peers.delete(key);
         }
-        const alternate = [...this.cfg.peers.values()].find((candidate) => candidate !== peer && candidate.pubkeyHex === peer.pubkeyHex && candidate.link.state === "established");
+        const targetIdentity = identityKey(peer.pubkeyHex);
+        const alternate = [...this.cfg.peers.values()].find((candidate) => candidate !== peer
+            && identityKey(candidate.pubkeyHex) === targetIdentity
+            && candidate.link.state === "established");
         if (alternate) {
             this.rememberPeer(alternate);
             this.cfg.routing.scheduleTreeAnnounce(alternate);
@@ -544,10 +580,11 @@ export class FmpTransportPacketProcessor {
         return undefined;
     }
     establishedRemoteEpoch(remotePubkeyHex, excludingLink) {
-        if (!remotePubkeyHex)
+        const targetIdentity = identityKey(remotePubkeyHex);
+        if (!targetIdentity)
             return undefined;
         for (const candidate of this.cfg.peers.values()) {
-            if (candidate.pubkeyHex === remotePubkeyHex
+            if (identityKey(candidate.pubkeyHex) === targetIdentity
                 && candidate.link !== excludingLink
                 && candidate.link.state === "established"
                 && candidate.link.remoteEpoch) {
@@ -557,36 +594,25 @@ export class FmpTransportPacketProcessor {
         return undefined;
     }
     removeRestartedPeerPaths(remotePubkeyHex, preserveLink, preserveTransport, preserveHandshake) {
+        const targetIdentity = identityKey(remotePubkeyHex);
+        if (!targetIdentity)
+            return;
         let remotePubkey;
         const removedPeers = new Set();
         for (const [pathKey, candidate] of [...this.cfg.peers]) {
-            if (candidate.pubkeyHex !== remotePubkeyHex)
+            if (identityKey(candidate.pubkeyHex) !== targetIdentity)
                 continue;
             remotePubkey = candidate.pubkey;
             this.cfg.peers.delete(pathKey);
             removedPeers.add(candidate);
         }
         for (const candidate of removedPeers) {
-            const wasConnected = candidate.link !== preserveLink
-                && candidate.link.state === "established"
-                && !candidate.outgoingHandshake;
-            if (candidate.link !== preserveLink)
-                candidate.link.close();
-            const pending = this.pendingResponders.take(candidate);
-            if (pending !== preserveLink)
-                pending?.close();
-            for (const draining of candidate.drainingResponderLinks?.values() ?? []) {
-                if (draining.link !== preserveLink)
-                    draining.link.close();
-            }
-            if (candidate.outgoingHandshake && candidate.outgoingHandshake !== preserveHandshake) {
-                candidate.outgoingHandshake.reject(new Error("remote FIPS peer restarted"));
-                candidate.outgoingHandshake = undefined;
-            }
-            if (wasConnected)
-                this.cfg.emitPeer(peerEvent(candidate, "disconnected"));
+            this.closeRestartedPeer(candidate, preserveLink, preserveHandshake);
         }
-        this.cfg.peersByPubkey.delete(remotePubkeyHex);
+        for (const pubkeyHex of [...this.cfg.peersByPubkey.keys()]) {
+            if (identityKey(pubkeyHex) === targetIdentity)
+                this.cfg.peersByPubkey.delete(pubkeyHex);
+        }
         if (remotePubkey) {
             const remoteNodeAddr = deriveNodeAddr(remotePubkey);
             this.cfg.peersByNodeAddr.delete(nodeAddrToHex(remoteNodeAddr));
@@ -594,6 +620,26 @@ export class FmpTransportPacketProcessor {
         }
         this.cfg.sessionManager.closePeerSessions(remotePubkeyHex);
         this.cfg.handlePeerRestart(remotePubkeyHex, preserveTransport);
+    }
+    closeRestartedPeer(candidate, preserveLink, preserveHandshake) {
+        const wasConnected = candidate.link !== preserveLink
+            && candidate.link.state === "established"
+            && !candidate.outgoingHandshake;
+        if (candidate.link !== preserveLink)
+            candidate.link.close();
+        const pending = this.pendingResponders.take(candidate);
+        if (pending !== preserveLink)
+            pending?.close();
+        for (const draining of candidate.drainingResponderLinks?.values() ?? []) {
+            if (draining.link !== preserveLink)
+                draining.link.close();
+        }
+        if (candidate.outgoingHandshake && candidate.outgoingHandshake !== preserveHandshake) {
+            candidate.outgoingHandshake.reject(new Error("remote FIPS peer restarted"));
+            candidate.outgoingHandshake = undefined;
+        }
+        if (wasConnected)
+            this.cfg.emitPeer(peerEvent(candidate, "disconnected"));
     }
     stageResponderReplacement(peer, packet) {
         let replacement = peer.pendingResponderLink;
@@ -612,5 +658,8 @@ export class FmpTransportPacketProcessor {
         this.pendingResponders.set(peer, replacement);
         return result;
     }
+}
+function identityKey(pubkeyHex) {
+    return pubkeyHex.length >= 64 ? pubkeyHex.slice(-64).toLowerCase() : "";
 }
 //# sourceMappingURL=FmpTransportPacketProcessor.js.map

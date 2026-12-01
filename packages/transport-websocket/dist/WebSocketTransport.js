@@ -12,6 +12,7 @@ const DEFAULT_RECONNECT_INITIAL_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_MS = 30_000;
 const DEFAULT_SEND_POLL_MS = 10;
 const MAX_SEEDS = 256;
+const MAX_KEY_HINT_REQUESTS_PER_SOCKET = 8;
 const AEAD_TAG_LEN = 16;
 export class WebSocketTransport {
     type = "websocket";
@@ -73,6 +74,7 @@ export class WebSocketTransport {
                 url,
                 addr: { transport: this.type, addr: url },
                 generation: 0,
+                keyHintRequests: 0,
                 readyWaiters: new Set(),
                 queue: [],
                 queueHead: 0,
@@ -196,6 +198,7 @@ export class WebSocketTransport {
             return;
         }
         state.socket = socket;
+        state.keyHintRequests = 0;
         socket.binaryType = "arraybuffer";
         state.connectTimer = setTimeout(() => {
             this.failSocket(state, generation, new Error("WebSocket connect timeout"));
@@ -268,33 +271,8 @@ export class WebSocketTransport {
     }
     processMessage(state, socket, wire, owned) {
         const hint = decodeLocalKeyHint(wire);
-        if (hint?.kind === "request") {
-            if (!this.ctx)
-                throw new Error("WebSocket transport is not started");
-            socket.send(encodeLocalKeyHintResponse(hint.nonce, this.ctx.localIdentity.xOnlyPubkey));
-            return;
-        }
-        if (hint?.kind === "response") {
-            if (hint.nonce !== state.nonce || state.remoteXOnly)
-                return;
-            if (toHex(hint.pubkey) === this.localXOnlyHex) {
-                throw new Error("WebSocket seed returned the local FIPS identity");
-            }
-            if (this.ctx?.allowPeer?.(hint.pubkey) === false)
-                throw new Error("FIPS peer is blocked");
-            if (state.keyHintTimer)
-                clearTimeout(state.keyHintTimer);
-            state.keyHintTimer = undefined;
-            state.remoteXOnly = new Uint8Array(hint.pubkey);
-            state.reconnectDelayMs = this.reconnectInitialMs;
-            this.resolveReadyWaiters(state);
-            this.ctx?.onConnectionState?.({ remoteAddr: state.addr, state: "connected" });
-            this.discoveries?.push({
-                remoteAddr: state.addr,
-                publicKey: new Uint8Array(hint.pubkey),
-                meta: { source: "websocket-seed" },
-            });
-            this.pump(state);
+        if (hint) {
+            this.handleKeyHint(state, socket, hint);
             return;
         }
         if (!state.remoteXOnly)
@@ -314,6 +292,37 @@ export class WebSocketTransport {
             data: owned ? wire : new Uint8Array(wire),
             receivedAtMs: Date.now(),
         });
+    }
+    handleKeyHint(state, socket, hint) {
+        if (hint.kind === "request") {
+            if (!this.ctx)
+                throw new Error("WebSocket transport is not started");
+            if (++state.keyHintRequests > MAX_KEY_HINT_REQUESTS_PER_SOCKET) {
+                throw new Error("WebSocket key hint request limit exceeded");
+            }
+            socket.send(encodeLocalKeyHintResponse(hint.nonce, this.ctx.localIdentity.xOnlyPubkey));
+            return;
+        }
+        if (hint.nonce !== state.nonce || state.remoteXOnly)
+            return;
+        if (toHex(hint.pubkey) === this.localXOnlyHex) {
+            throw new Error("WebSocket seed returned the local FIPS identity");
+        }
+        if (this.ctx?.allowPeer?.(hint.pubkey) === false)
+            throw new Error("FIPS peer is blocked");
+        if (state.keyHintTimer)
+            clearTimeout(state.keyHintTimer);
+        state.keyHintTimer = undefined;
+        state.remoteXOnly = new Uint8Array(hint.pubkey);
+        state.reconnectDelayMs = this.reconnectInitialMs;
+        this.resolveReadyWaiters(state);
+        this.ctx?.onConnectionState?.({ remoteAddr: state.addr, state: "connected" });
+        this.discoveries?.push({
+            remoteAddr: state.addr,
+            publicKey: new Uint8Array(hint.pubkey),
+            meta: { source: "websocket-seed" },
+        });
+        this.pump(state);
     }
     pump(state) {
         if (state.sendTimer || !this.isReady(state))

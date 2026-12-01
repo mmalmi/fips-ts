@@ -71,14 +71,16 @@ export class IndexedDbIdentityStore {
                 const tx = db.transaction(STORE_NAME, "readonly");
                 const store = tx.objectStore(STORE_NAME);
                 const req = store.get(KEY_NAME);
-                req.onsuccess = async () => {
+                req.onsuccess = () => {
                     const data = req.result;
-                    if (!data)
-                        return resolve(null);
-                    resolve(await importIdentity({
+                    if (!data) {
+                        resolve(null);
+                        return;
+                    }
+                    void importIdentity({
                         type: "fips-identity-v1",
                         secretKeyHex: data.secretKeyHex,
-                    }));
+                    }).then(resolve, reject);
                 };
                 req.onerror = () => reject(req.error);
             });

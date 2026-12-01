@@ -1,6 +1,6 @@
 import { bytesEqual } from "../codec/hex.js";
 import { compareNodeAddr, nodeAddrToHex } from "../nodeaddr/index.js";
-import { buildTreeAnnounce, } from "../protocol/tree.js";
+import { buildTreeAnnounce, MAX_TREE_ANCESTRY_LEN, } from "../protocol/tree.js";
 export class TreeState {
     identity;
     sequence = 1n;
@@ -77,6 +77,8 @@ export class TreeState {
         let bestHex;
         let bestPeer;
         for (const [hex, peer] of this.peers) {
+            if (peer.ancestry.length >= MAX_TREE_ANCESTRY_LEN)
+                continue;
             if (peer.coords.some((addr) => bytesEqual(addr, this.identity.nodeAddr)))
                 continue;
             if (bestPeer) {

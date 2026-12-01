@@ -93,7 +93,7 @@ export class BinaryReader {
         this.buf = buf;
     }
     require(n) {
-        if (this.off + n > this.buf.length) {
+        if (!Number.isInteger(n) || n < 0 || this.off + n > this.buf.length) {
             throw new RangeError(`BinaryReader: need ${n} byte(s) at offset ${this.off}, have ${this.buf.length - this.off}`);
         }
     }

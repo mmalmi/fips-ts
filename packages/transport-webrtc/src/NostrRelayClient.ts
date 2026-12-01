@@ -224,7 +224,7 @@ export class NostrRelayClient {
     const tag = arr[0];
     if (tag === "EVENT" && typeof arr[1] === "string") {
       const sub = this.subs.get(arr[1] as string);
-      if (sub) sub.onEvent(arr[2] as NostrEvent);
+      if (sub && isNostrEventObject(arr[2])) sub.onEvent(arr[2]);
     } else if (tag === "EOSE" && typeof arr[1] === "string") {
       const sub = this.subs.get(arr[1] as string);
       sub?.onEose?.();
@@ -269,4 +269,17 @@ export class NostrRelayClient {
       pending.reject(error);
     }
   }
+}
+
+function isNostrEventObject(value: unknown): value is NostrEvent {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const ev = value as Record<string, unknown>;
+  return typeof ev.id === "string"
+    && typeof ev.pubkey === "string"
+    && typeof ev.sig === "string"
+    && typeof ev.content === "string"
+    && Number.isSafeInteger(ev.created_at)
+    && Number.isSafeInteger(ev.kind)
+    && Array.isArray(ev.tags)
+    && ev.tags.every((tag) => Array.isArray(tag) && tag.every((item) => typeof item === "string"));
 }

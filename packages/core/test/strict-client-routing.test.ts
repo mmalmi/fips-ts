@@ -8,9 +8,13 @@ import { decodeFspEstablished, FSP_FLAG_CP } from "../src/fsp/wire.js";
 import { MemoryHub, MemoryTransport } from "../../transport-memory/src/MemoryTransport.js";
 
 const active: FipsNode[] = [];
-afterEach(async () => { await Promise.all(active.splice(0).map(node => node.stop())); });
+afterEach(async () => {
+  await Promise.all(active.splice(0).map(node => node.stop()));
+  vi.useRealTimers();
+});
 
 it.each(["reply_learned", "tree"] as const)("preserves strict privacy through %s routers", async routingMode => {
+  vi.useFakeTimers();
   const hub = new MemoryHub();
   const errors: string[] = [];
   const nodes = await Promise.all([0, 1, 2, 3].map(async index => {
@@ -38,11 +42,10 @@ it.each(["reply_learned", "tree"] as const)("preserves strict privacy through %s
   await connect(reader, first);
   await connect(second, first);
   await connect(provider, second);
-  await vi.waitFor(() => {
-    for (const [router, client] of [[first, reader], [second, provider]]) {
-      expect((router as any).peersByPubkey.get(toHex(client.identity.publicKey))?.clientOnly).toBe(true);
-    }
-  });
+  await vi.advanceTimersByTimeAsync(100);
+  for (const [router, client] of [[first, reader], [second, provider]]) {
+    expect((router as any).peersByPubkey.get(toHex(client.identity.publicKey))?.clientOnly).toBe(true);
+  }
 
   const responses: Uint8Array[] = [];
   reader.registerService(9010, ({ payload }) => { responses.push(payload); });
@@ -51,12 +54,14 @@ it.each(["reply_learned", "tree"] as const)("preserves strict privacy through %s
   const sent = reader.sendDatagram({ dst: toHex(provider.identity.publicKey), srcPort: 9010, dstPort: 9011, payload });
   void sent.catch(() => {});
   if (routingMode === "reply_learned") {
-    await vi.waitFor(() => expect(responses).toEqual([payload]), { timeout: 2500 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(responses).toEqual([payload]);
     await sent;
   } else {
     // Tree-only transit cannot route endpoint-only coordinates. It must fail
     // without persuading a strict endpoint to export its private ancestry.
-    await vi.waitFor(() => expect(errors.some(error => error.includes("no route"))).toBe(true), { timeout: 2500 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(errors.some(error => error.includes("no route"))).toBe(true);
     await reader.stop();
     await expect(sent).rejects.toThrow();
     expect(responses).toEqual([]);

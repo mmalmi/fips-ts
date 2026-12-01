@@ -71,6 +71,7 @@ export declare class WebSocketTransport implements Transport {
     private dial;
     private receiveAsync;
     private processMessage;
+    private handleKeyHint;
     private pump;
     private failSocket;
     private connectionEnded;

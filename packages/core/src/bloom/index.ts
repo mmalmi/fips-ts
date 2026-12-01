@@ -81,6 +81,9 @@ export class BloomFilter {
     if (this.numBits !== other.numBits) {
       throw new BloomError(`filter size mismatch: ${this.numBits} vs ${other.numBits}`);
     }
+    if (this.hashCount !== other.hashCount) {
+      throw new BloomError(`filter hashCount mismatch: ${this.hashCount} vs ${other.hashCount}`);
+    }
     if ((this.bits.length & 3) === 0 && (this.bits.byteOffset & 3) === 0 && (other.bits.byteOffset & 3) === 0) {
       const a = new Uint32Array(this.bits.buffer, this.bits.byteOffset, this.bits.length >>> 2);
       const b = new Uint32Array(other.bits.buffer, other.bits.byteOffset, other.bits.length >>> 2);

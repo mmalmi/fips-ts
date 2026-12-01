@@ -184,7 +184,7 @@ export class NostrRelayClient {
         const tag = arr[0];
         if (tag === "EVENT" && typeof arr[1] === "string") {
             const sub = this.subs.get(arr[1]);
-            if (sub)
+            if (sub && isNostrEventObject(arr[2]))
                 sub.onEvent(arr[2]);
         }
         else if (tag === "EOSE" && typeof arr[1] === "string") {
@@ -234,5 +234,18 @@ export class NostrRelayClient {
             pending.reject(error);
         }
     }
+}
+function isNostrEventObject(value) {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+        return false;
+    const ev = value;
+    return typeof ev.id === "string"
+        && typeof ev.pubkey === "string"
+        && typeof ev.sig === "string"
+        && typeof ev.content === "string"
+        && Number.isSafeInteger(ev.created_at)
+        && Number.isSafeInteger(ev.kind)
+        && Array.isArray(ev.tags)
+        && ev.tags.every((tag) => Array.isArray(tag) && tag.every((item) => typeof item === "string"));
 }
 //# sourceMappingURL=NostrRelayClient.js.map

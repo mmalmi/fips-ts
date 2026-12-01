@@ -375,4 +375,19 @@ describe("WebSocketTransport", () => {
       webSocket: fake,
     })).toThrow("maxSendQueue");
   });
+
+  it("closes a seed socket that spams key-hint requests", async () => {
+    const { states, transport } = await setup({ randomNonce: () => 11n });
+    try {
+      const socket = FakeWebSocket.instances[0]!;
+      socket.open();
+      for (let i = 0; i < 9; i++) {
+        socket.receive(encodeLocalKeyHintRequest(BigInt(i + 1)).buffer);
+      }
+      expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+      expect(states.at(-1)?.reason).toContain("key hint request limit");
+    } finally {
+      await transport.stop();
+    }
+  });
 });

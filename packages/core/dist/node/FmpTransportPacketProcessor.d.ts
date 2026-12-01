@@ -54,6 +54,7 @@ export declare class FmpTransportPacketProcessor {
     private findXOnlyTransportPeer;
     private establishedRemoteEpoch;
     private removeRestartedPeerPaths;
+    private closeRestartedPeer;
     private stageResponderReplacement;
 }
 export {};

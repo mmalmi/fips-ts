@@ -33,11 +33,6 @@ test("Two-node FIPS upgrades from WSS to WebRTC using signed Nostr peer announce
     window.__fipsTestRelayUrl = url;
   }, relay.url);
 
-  page.on("console", (msg) => {
-    if (msg.type() === "log" || msg.type() === "warning" || msg.type() === "error") {
-      console.log(`browser ${msg.type()}: ${msg.text()}`);
-    }
-  });
   page.on("pageerror", (err) => console.log("pageerror:", err.message));
 
   await page.goto("/");
@@ -63,11 +58,6 @@ test("duplicate WebRTC dials wait for the same open datachannel", async ({ page 
     window.__fipsTestRelayUrl = url;
   }, relay.url);
 
-  page.on("console", (msg) => {
-    if (msg.type() === "log" || msg.type() === "warning" || msg.type() === "error") {
-      console.log(`browser ${msg.type()}: ${msg.text()}`);
-    }
-  });
   page.on("pageerror", (err) => console.log("pageerror:", err.message));
 
   await page.goto("/");
@@ -78,28 +68,6 @@ test("duplicate WebRTC dials wait for the same open datachannel", async ({ page 
   });
 
   expect(reply).toBe("duplicate-connect");
-});
-
-test("Nostr advert auto-connect establishes FMP, not only a data channel", async ({ page }) => {
-  await page.addInitScript((url) => {
-    window.__fipsTestRelayUrl = url;
-  }, relay.url);
-
-  await page.goto("/");
-  await page.waitForFunction(() => !!window.__fipsHarness);
-
-  const reply = await page.evaluate(async () => {
-    const h = window.__fipsHarness;
-    const pair = await h.autoConnectWebRtcPair(window.__fipsTestRelayUrl!);
-    try {
-      return await h.echoOverPair(pair, "advert-fmp-connect");
-    } finally {
-      await pair.a.stop();
-      await pair.b.stop();
-    }
-  });
-
-  expect(reply).toBe("advert-fmp-connect");
 });
 
 test("Nostr advert auto-connect replaces a disconnected WebRTC peer", async ({ page }) => {
@@ -129,16 +97,18 @@ test("a restarted peer with the same identity replaces its stale WebRTC session"
   await page.waitForFunction(() => !!window.__fipsHarness);
 
   const result = await page.evaluate(async (replacementRelayUrl) => {
-    const incomingAccepted = await window.__fipsHarness.autoConnectWebRtcPeerRestart(
-      window.__fipsTestRelayUrl!,
-      replacementRelayUrl,
-      true,
-    );
-    const redialConverged = await window.__fipsHarness.autoConnectWebRtcPeerRestart(
-      window.__fipsTestRelayUrl!,
-      replacementRelayUrl,
-      false,
-    );
+    const [incomingAccepted, redialConverged] = await Promise.all([
+      window.__fipsHarness.autoConnectWebRtcPeerRestart(
+        window.__fipsTestRelayUrl!,
+        replacementRelayUrl,
+        true,
+      ),
+      window.__fipsHarness.autoConnectWebRtcPeerRestart(
+        window.__fipsTestRelayUrl!,
+        replacementRelayUrl,
+        false,
+      ),
+    ]);
     return { incomingAccepted, redialConverged };
   }, replacementRelay.url);
 

@@ -299,4 +299,34 @@ describe("VirtualEthernetTransport Rust frame compatibility", () => {
     expect(port.subscribed).toBe(true);
     await transport.stop();
   });
+
+  it("drops frames with zero or multicast/broadcast source MACs and skips blocked peer beacons", async () => {
+    const { context, packets, port, transport } = await startedTransport({
+      localMac: "02:00:00:00:00:02",
+    });
+    context.allowPeer = () => false;
+    try {
+      const broadcastSrc = fromHex(vectors.dataFrame.frameHex);
+      broadcastSrc.set(fromHex("020000000002"), 0);
+      broadcastSrc.set(fromHex("ffffffffffff"), 6);
+      port.receive(broadcastSrc);
+
+      const zeroSrc = fromHex(vectors.dataFrame.frameHex);
+      zeroSrc.set(fromHex("020000000002"), 0);
+      zeroSrc.set(fromHex("000000000000"), 6);
+      port.receive(zeroSrc);
+
+      const multicastSrc = fromHex(vectors.dataFrame.frameHex);
+      multicastSrc.set(fromHex("020000000002"), 0);
+      multicastSrc.set(fromHex("01005e000001"), 6);
+      port.receive(multicastSrc);
+
+      port.receive(fromHex(vectors.scopedBeacon.frameHex));
+
+      expect(packets).toEqual([]);
+      expect(transport.pubkeyForMac(vectors.scopedBeacon.sourceMac)).toBeUndefined();
+    } finally {
+      await transport.stop();
+    }
+  });
 });

@@ -10,13 +10,19 @@
   },
   "scripts": {
     "dev": "pnpm --filter demo dev",
-    "build": "pnpm -r --workspace-concurrency=1 build",
-    "typecheck": "pnpm -r typecheck",
+    "build": "tsc -b && pnpm --filter demo build:web",
+    "build:packages": "tsc -b packages/core packages/browser packages/transport-ethernet packages/transport-memory packages/transport-webrtc packages/transport-websocket",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "pnpm test:unit && pnpm test:e2e",
-    "test:unit": "pnpm -r --if-present test:unit",
+    "test:unit": "vitest run",
+    "test:interop": "FIPS_RUN_INTEROP=1 vitest run packages/core/test/interop",
     "test:e2e": "playwright test",
+    "test:e2e:rust": "FIPS_RUN_RUST_E2E=1 playwright test tests/e2e/rust-webrtc-interop.spec.ts",
     "test:e2e:ui": "playwright test --ui",
-    "lint": "eslint ."
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
+    "release:bump": "node scripts/release.mjs bump",
+    "release:pack": "node scripts/release.mjs pack",
+    "release:check": "node scripts/release.mjs check"
   },
   "devDependencies": {
     "@fips/core": "workspace:*",

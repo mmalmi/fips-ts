@@ -80,6 +80,10 @@ export class NoiseHandshake {
         if (!responderStatic) {
             throw new Error("noise IK/XK initiator must know responder's static pubkey");
         }
+        if (responderStatic.length !== DHLEN
+            || (responderStatic[0] !== 0x02 && responderStatic[0] !== 0x03)) {
+            throw new Error("noise responder static pubkey must be 33-byte compressed secp256k1 key");
+        }
         const normalized = new Uint8Array(responderStatic);
         normalized[0] = 0x02;
         this.ss.mixHash(normalized);
@@ -124,11 +128,11 @@ export class NoiseHandshake {
                     throw new Error(`unknown token ${tok}`);
             }
         }
-        // FIPS-specific: skip the trailing payload AEAD entirely when there's no
-        // payload to carry (matches Rust write_xk_message_1, which emits a
-        // 33-byte msg without the 16-byte empty-payload tag the Noise spec would
-        // otherwise produce). All other handshake steps carry an 8-byte epoch.
-        if (payload.length > 0) {
+        // FIPS-specific: only XK message 1 (step 0) omits the trailing payload AEAD
+        // when there is no payload (matches Rust write_xk_message_1, which emits a
+        // 33-byte msg without an empty-payload tag). All other steps carry an AEAD
+        // payload that authenticates the handshake transcript.
+        if (payload.length > 0 || !(this.pattern === "XK" && this.step === 0)) {
             const encPayload = this.ss.encryptAndHash(payload);
             out = concatBytes(out, encPayload);
         }
@@ -198,15 +202,22 @@ export class NoiseHandshake {
             }
         }
         const remaining = message.subarray(off);
-        // Symmetric to writeMessage: skip decrypt_and_hash when the message has
-        // no trailing AEAD bytes (Rust read_xk_message_1 does not call
-        // decrypt_and_hash either).
-        const payload = remaining.length > 0 ? this.ss.decryptAndHash(remaining) : new Uint8Array(0);
+        // Symmetric to writeMessage: only XK message 1 (step 0) may omit the
+        // trailing AEAD payload (matching Rust read_xk_message_1). Every other step
+        // must decrypt and authenticate its trailing payload (at least a 16-byte
+        // AEAD tag when a key is set) so empty messages cannot bypass auth.
+        const payload = remaining.length === 0 && this.pattern === "XK" && this.step === 0
+            ? new Uint8Array(0)
+            : this.ss.decryptAndHash(remaining);
         this.step += 1;
         return payload;
     }
     /** Returns `(tx, rx)` where `tx` is for sending from our role. */
     splitTxRx() {
+        const finalStep = this.pattern === "IK" ? 2 : 3;
+        if (this.step !== finalStep) {
+            throw new Error(`noise ${this.pattern} handshake incomplete at step ${this.step}`);
+        }
         const [c1, c2] = this.ss.split();
         if (this.role === "initiator")
             return { tx: c1, rx: c2 };

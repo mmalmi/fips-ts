@@ -3,6 +3,7 @@ import { type NodeAddr } from "../nodeaddr/index.js";
 export declare const TREE_ANNOUNCE_VERSION = 1;
 export declare const TREE_COORD_ENTRY_SIZE = 32;
 export declare const TREE_ANNOUNCE_MIN_PAYLOAD_SIZE = 99;
+export declare const MAX_TREE_ANCESTRY_LEN = 64;
 export interface TreeCoordEntry {
     nodeAddr: NodeAddr;
     sequence: bigint;

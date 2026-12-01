@@ -21,7 +21,7 @@ interface FipsRoutingConfig {
     getPeerByNodeAddr: (nodeAddrHex: string) => AdjacentPeer | undefined;
     sendLinkMessage: (peer: AdjacentPeer, msgType: number, payload: Uint8Array) => Promise<void>;
     connectKnownPeer: (transport: Transport, remoteAddr: TransportAddress, remotePubkey: Uint8Array) => Promise<void>;
-    handleLocalSession: (peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array) => Promise<void>;
+    handleLocalSession: (peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array) => Promise<void | boolean>;
     emitError: (error: Error, where: string) => void;
     isStarted: () => boolean;
 }
