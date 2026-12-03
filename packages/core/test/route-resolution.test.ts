@@ -4,6 +4,8 @@ import {
   FipsNode,
   deriveNodeAddr,
   FMP_PHASE_ESTABLISHED,
+  LINK_NEGOTIATION_SERVICE_PORT,
+  encodeLinkNegotiationMessage,
   identityFromSecretKey,
   nodeAddrToHex,
   peekFmpPhase,
@@ -720,4 +722,85 @@ describe("FipsNode on-demand route resolution", () => {
       await bNode.stop();
     }
   });
+
+  it("never invokes transport.resolve for link negotiation and refreshes stale tree routes via lookup", async () => {
+    const a = await identityFromSecretKey(new Uint8Array(32).fill(0x51));
+    const transit = await identityFromSecretKey(new Uint8Array(32).fill(0x52));
+    const b = await identityFromSecretKey(new Uint8Array(32).fill(0x53));
+    const aMesh = new RoutedTransport("mesh-like");
+    const transitMesh = new RoutedTransport("mesh-like");
+    const bMesh = new RoutedTransport("mesh-like");
+    const aWebRtc = new RoutedTransport("webrtc");
+    aWebRtc.resolveImpl = async () => ({
+      remoteAddr: { transport: "webrtc", addr: toHex(b.publicKey) },
+      publicKey: b.publicKey,
+    });
+    const bReceived: unknown[] = [];
+    const bWebRtc = new RoutedTransport("webrtc");
+    (bWebRtc as unknown as { handleLinkNegotiation: (r: string, m: unknown) => Promise<void> })
+      .handleLinkNegotiation = async (_remote, message) => { bReceived.push(message); };
+
+    const aNode = new FipsNode({ identity: a, transports: [aMesh, aWebRtc], routingMode: "tree" });
+    const transitNode = new FipsNode({ identity: transit, transports: [transitMesh], forwarding: true, routingMode: "tree" });
+    const bNode = new FipsNode({ identity: b, transports: [bMesh, bWebRtc], routingMode: "tree" });
+
+    await Promise.all([aNode.start(), transitNode.start(), bNode.start()]);
+    try {
+      await Promise.all([
+        aNode.connect({ transport: "mesh-like", addr: toHex(transit.publicKey) }),
+        bNode.connect({ transport: "mesh-like", addr: toHex(transit.publicKey) }),
+      ]);
+      // Wait briefly for TreeAnnounce and FilterAnnounce propagation.
+      await new Promise<void>((resolve) => { setTimeout(resolve, 60); });
+
+      const signalPayload = encodeLinkNegotiationMessage({
+        version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "offer",
+        createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000, payload: { sdp: "v=0" },
+      });
+      await aNode.sendDatagram({
+        dst: toHex(b.publicKey),
+        srcPort: LINK_NEGOTIATION_SERVICE_PORT,
+        dstPort: LINK_NEGOTIATION_SERVICE_PORT,
+        payload: signalPayload,
+      });
+      expect(bReceived).toHaveLength(1);
+      expect(aWebRtc.resolveCalls).toBe(0);
+
+      // Simulate a tree root shift that invalidates aNode's cached coordinates for b.
+      const aRouting = (aNode as unknown as { routing: { coordCache: Map<string, Uint8Array[]> } }).routing;
+      aRouting.coordCache.set(nodeAddrToHex(b.nodeAddr), [b.nodeAddr, new Uint8Array(16).fill(0xee)]);
+
+      const signalPayload2 = encodeLinkNegotiationMessage({
+        version: 1, negotiationId: "neg-2", linkType: "webrtc", kind: "answer",
+        createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000, payload: { sdp: "v=0" },
+      });
+      await aNode.sendDatagram({
+        dst: toHex(b.publicKey),
+        srcPort: LINK_NEGOTIATION_SERVICE_PORT,
+        dstPort: LINK_NEGOTIATION_SERVICE_PORT,
+        payload: signalPayload2,
+      });
+      expect(bReceived).toHaveLength(2);
+      expect(aWebRtc.resolveCalls).toBe(0);
+
+      // Even with no mesh route available, link negotiation and background
+      // receiver reports must never trigger circular transport.resolve.
+      aMesh.disconnect({ transport: "mesh-like", addr: toHex(transit.publicKey) });
+      await transitNode.stop();
+      aRouting.coordCache.set(nodeAddrToHex(b.nodeAddr), [b.nodeAddr, new Uint8Array(16).fill(0xdd)]);
+      await (aNode as unknown as { sessionManager: { sendReceiverReports(): Promise<void> } })
+        .sessionManager.sendReceiverReports();
+      await expect(
+        aNode.sendDatagram({
+          dst: toHex(b.publicKey),
+          srcPort: LINK_NEGOTIATION_SERVICE_PORT,
+          dstPort: LINK_NEGOTIATION_SERVICE_PORT,
+          payload: signalPayload2,
+        }),
+      ).rejects.toThrow(`no route to ${nodeAddrToHex(b.nodeAddr)}`);
+      expect(aWebRtc.resolveCalls).toBe(0);
+    } finally {
+      await Promise.all([aNode.stop(), transitNode.stop(), bNode.stop()]);
+    }
+  }, 15_000);
 });

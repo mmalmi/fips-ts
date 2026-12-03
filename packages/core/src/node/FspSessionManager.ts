@@ -11,6 +11,7 @@ import { decodeFspExtensionCapabilities, FspExtensions } from "../fsp/extensions
 import { FspReceiverReports } from "../fsp/receiverReports.js";
 import { unsupportedTraversalAnswer } from "../fsp/unsupportedTraversal.js";
 import {
+  FSP_FLAG_CP,
   FSP_FLAG_DIRECT_TRANSPORT,
   FSP_FLAG_K,
   FSP_MSG_DATA,
@@ -66,6 +67,7 @@ interface Session {
 interface SessionMessageOptions {
   forceWrapped?: boolean;
   routeNeutral?: boolean;
+  allowTransportResolve?: boolean;
 }
 
 interface FspSessionManagerConfig {
@@ -178,12 +180,13 @@ export class FspSessionManager {
     dstPort: number;
     payload: Uint8Array;
   }): Promise<void> {
-    const session = await this.ensureSession(args.dst);
+    const allowTransportResolve = args.dstPort !== LINK_NEGOTIATION_SERVICE_PORT;
+    const session = await this.ensureSession(args.dst, allowTransportResolve);
     const data: DataPacket = { srcPort: args.srcPort ?? 0, dstPort: args.dstPort, payload: args.payload };
     await this.sendEncryptedFrame(
       session,
       (flags) => session.fsp.encryptDatagram(data, flags),
-      { routeNeutral: !!decodeFspExtensionCapabilities(data) },
+      { routeNeutral: !!decodeFspExtensionCapabilities(data), allowTransportResolve },
     );
   }
 
@@ -234,7 +237,7 @@ export class FspSessionManager {
       }
       frames.push(encode(flags));
       return frames;
-    });
+    }, { allowTransportResolve: options.allowTransportResolve, targetPubkey: session.remotePubkey });
   }
 
   async sendReceiverReports(): Promise<void> {
@@ -247,7 +250,7 @@ export class FspSessionManager {
         const report = session.receiverReports?.build(performance.now());
         if (!report) return;
         try {
-          await this.sendSessionMessage(session, FSP_MSG_RECEIVER_REPORT, report);
+          await this.sendSessionMessage(session, FSP_MSG_RECEIVER_REPORT, report, { allowTransportResolve: false });
         } catch (error) {
           this.cfg.logger.warn("FSP receiver report send failed", error);
         }
@@ -312,10 +315,13 @@ export class FspSessionManager {
     const handshakeFsp = session.fsp;
     const wasEstablished = handshakeFsp.state === "established";
     const reply = handshakeFsp.handleSessionAck(fspFrame, (n) => this.cfg.random.bytes(n));
+    if (handshakeFsp.authenticatedRemoteCoords) {
+      this.cfg.routing.cacheAuthenticatedCoordinates?.(srcNodeAddr, handshakeFsp.authenticatedRemoteCoords);
+    }
     const stillCurrent = () => this.sessions.get(srcNodeHex) === session
       && session.fsp === handshakeFsp && handshakeFsp.state === "established";
     try {
-      await this.cfg.routing.sendFspToward(srcNodeAddr, reply);
+      await this.cfg.routing.sendFspToward(srcNodeAddr, reply, { targetPubkey: session.remotePubkey });
     } catch (error) {
       // Preserve the outcome of an intervening timeout, stop, or replacement.
       if (!stillCurrent()) return;
@@ -397,6 +403,12 @@ export class FspSessionManager {
     if (result.msgType !== FSP_MSG_DATA || !result.data || !decodeFspExtensionCapabilities(result.data)) {
       this.cfg.routing.learnReverseRoute(srcNodeHex, peer);
     }
+    if ((established.flags & FSP_FLAG_CP) !== 0) {
+      const withCoords = parseFspEstablished(fspFrame, true);
+      if (withCoords.srcCoords) {
+        this.cfg.routing.cacheAuthenticatedCoordinates?.(session.remoteNodeAddr, withCoords.srcCoords);
+      }
+    }
     await this.dispatchAuthenticatedRecord(session, receiveFsp, srcNodeHex, result);
     return true;
   }
@@ -437,7 +449,9 @@ export class FspSessionManager {
         result.payload, Date.now(), encodeNpub(receiveFsp.remotePubkey.subarray(1)),
         encodeNpub(this.cfg.identity.xOnlyPubkey), (length) => this.cfg.random.bytes(length),
       );
-      if (answer) await this.sendSessionMessage(session, FSP_MSG_TRAVERSAL_ANSWER, answer);
+      if (answer) {
+        await this.sendSessionMessage(session, FSP_MSG_TRAVERSAL_ANSWER, answer, { allowTransportResolve: false });
+      }
       return;
     }
     const peerId = receiveFsp.peerId;
@@ -591,6 +605,9 @@ export class FspSessionManager {
       this.verifyMsg3RemoteKey(session, handshakeFsp, srcNodeAddr, srcNodeHex);
       this.syncSessionRemoteKey(session, handshakeFsp.remotePubkey);
     }
+    if (handshakeFsp.authenticatedRemoteCoords) {
+      this.cfg.routing.cacheAuthenticatedCoordinates?.(srcNodeAddr, handshakeFsp.authenticatedRemoteCoords);
+    }
     if (promotesPendingEpoch) {
       if (remoteRestarted) this.replaceRestartedSession(session, handshakeFsp, srcNodeHex);
       else this.promotePendingSession(session, handshakeFsp, !session.currentKBit, srcNodeHex);
@@ -688,7 +705,7 @@ export class FspSessionManager {
     this.cfg.logger.debug("replaced restarted FSP session", srcNodeHex);
   }
 
-  private async ensureSession(remotePubkeyHex: string): Promise<Session> {
+  private async ensureSession(remotePubkeyHex: string, allowTransportResolve = true): Promise<Session> {
     const cached = this.sessionsByPubkey.get(remotePubkeyHex);
     if (cached && cached.fsp.state === "established") {
       if (cached.remotePubkey) this.cfg.assertPeerAllowed?.(cached.remotePubkey);
@@ -707,7 +724,7 @@ export class FspSessionManager {
     }
     const concurrent = this.findExistingSession(remoteNodeHex, remotePubkeyHex);
     if (concurrent) return concurrent;
-    return this.initiateSession(remotePubkey, remotePubkeyHex, remoteNodeAddr, remoteNodeHex);
+    return this.initiateSession(remotePubkey, remotePubkeyHex, remoteNodeAddr, remoteNodeHex, allowTransportResolve);
   }
 
   private findExistingSession(remoteNodeHex: string, remotePubkeyHex: string): Session | Promise<Session> | undefined {
@@ -728,6 +745,7 @@ export class FspSessionManager {
     remotePubkeyHex: string,
     remoteNodeAddr: NodeAddr,
     remoteNodeHex: string,
+    allowTransportResolve = true,
   ): Promise<Session> {
     const fsp = new FspSession({
       identity: this.cfg.identity,
@@ -747,6 +765,7 @@ export class FspSessionManager {
       this.cfg.routing.coords,
       this.cfg.routing.coordinatesFor(remoteNodeHex) ?? [remoteNodeAddr],
     );
+    const routeOptions = { allowTransportResolve, targetPubkey: remotePubkey };
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const stillInitiating = () => this.sessions.get(remoteNodeHex) === session
       && session.fsp === fsp && fsp.state === "handshaking";
@@ -755,13 +774,13 @@ export class FspSessionManager {
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
         if (!stillInitiating()) return;
-        void this.cfg.routing.sendFspToward(remoteNodeAddr, msg1)
+        void this.cfg.routing.sendFspToward(remoteNodeAddr, msg1, routeOptions)
           .catch((error) => this.cfg.logger.debug("FSP setup resend failed", error))
           .finally(() => scheduleRetry(delayMs * 2));
       }, delayMs);
     };
     try {
-      await this.cfg.routing.sendFspToward(remoteNodeAddr, msg1);
+      await this.cfg.routing.sendFspToward(remoteNodeAddr, msg1, routeOptions);
       scheduleRetry(1_000);
       await setupDone;
     } catch (error) {
@@ -919,7 +938,7 @@ export class FspSessionManager {
         dstPort: LINK_NEGOTIATION_SERVICE_PORT,
         payload,
       }, flags),
-      { forceWrapped: !session.fsp.remoteSupportsDirectFspTransport, routeNeutral: true },
+      { forceWrapped: !session.fsp.remoteSupportsDirectFspTransport, routeNeutral: true, allowTransportResolve: false },
     );
   }
 

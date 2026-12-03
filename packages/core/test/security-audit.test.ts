@@ -375,6 +375,81 @@ describe("security audit regressions: FipsRouting & TreeAnnounce & codecs", () =
     await node.stop();
   });
 
+  it("commits authenticated SessionSetup and FSP_FLAG_CP coordinates before callbacks", async () => {
+    const local = await identityFromSecretKey(evenSecret);
+    const remote = await identityFromSecretKey(oddSecret);
+    const oldRoot = new Uint8Array(16).fill(0x01);
+    const newRoot = new Uint8Array(16).fill(0x02);
+    const thirdRoot = new Uint8Array(16).fill(0x03);
+    const sentToPeer: Uint8Array[] = [];
+    const peer = {
+      pubkey: remote.publicKey,
+      pubkeyHex: toHex(remote.publicKey),
+      remoteAddr: { transport: "memory", addr: toHex(remote.publicKey) },
+      transport: {
+        type: "memory",
+        mtu: 1400,
+        send: async (_addr: unknown, frame: Uint8Array) => { sentToPeer.push(frame); },
+      },
+      link: {
+        state: "established",
+        encryptOutgoing: (payload: Uint8Array) => payload,
+      },
+    } as unknown as AdjacentPeer;
+
+    const node = new FipsNode({ identity: local, transports: [], routingMode: "tree" });
+    const internal = node as unknown as {
+      routing: FipsRouting & { coordCache: Map<string, Uint8Array[]> };
+    };
+    const remoteHex = nodeAddrToHex(remote.nodeAddr);
+    const staleCoords = [remote.nodeAddr, oldRoot];
+    const freshCoords = [remote.nodeAddr, newRoot];
+    const cpCoords = [remote.nodeAddr, thirdRoot];
+    internal.routing.coordCache.set(remoteHex, staleCoords);
+
+    let coordsOnEstablished: Uint8Array[] | undefined;
+    node.on("session", (event) => {
+      if (event.state === "established") coordsOnEstablished = internal.routing.coordinatesFor(remoteHex);
+    });
+    let coordsOnService: Uint8Array[] | undefined;
+    node.registerService(9000, async () => {
+      coordsOnService = internal.routing.coordinatesFor(remoteHex);
+    });
+
+    const initiator = new FspSession({ identity: remote, role: "initiator", remotePubkey: local.publicKey });
+    const setup = initiator.buildSessionSetup(rand, freshCoords, [local.nodeAddr]);
+    await internal.routing.handleLinkMessage(
+      peer, LinkMessageType.SessionDatagram,
+      encodeSessionDatagram({ ttl: 8, pathMtu: 1200, srcAddr: remote.nodeAddr, destAddr: local.nodeAddr, payload: setup }).subarray(1),
+    );
+    // Still unauthenticated before SessionMsg3: existing coordinates stay intact.
+    expect(internal.routing.coordinatesFor(remoteHex)).toEqual(staleCoords);
+    expect(sentToPeer).toHaveLength(1);
+
+    // Unwrap SessionAck payload (skip SessionDatagram header: ttl(1)+mtu(2)+src(16)+dst(16) = 35 bytes).
+    const ackPayload = sentToPeer[0]!.subarray(35);
+    const msg3 = initiator.handleSessionAck(ackPayload, rand);
+    await internal.routing.handleLinkMessage(
+      peer, LinkMessageType.SessionDatagram,
+      encodeSessionDatagram({ ttl: 8, pathMtu: 1200, srcAddr: remote.nodeAddr, destAddr: local.nodeAddr, payload: msg3 }).subarray(1),
+    );
+    // Once SessionMsg3 authenticates the handshake, fresh coordinates are visible before emitSession.
+    expect(coordsOnEstablished).toEqual(freshCoords);
+
+    // Authenticated FSP_FLAG_CP datagram updates coordCache before service dispatch.
+    const cpFrame = initiator.encryptDatagram(
+      { srcPort: 9000, dstPort: 9000, payload: new Uint8Array([1, 2, 3]) },
+      0,
+      { srcCoords: cpCoords, destCoords: [local.nodeAddr] },
+    );
+    await internal.routing.handleLinkMessage(
+      peer, LinkMessageType.SessionDatagram,
+      encodeSessionDatagram({ ttl: 8, pathMtu: 1200, srcAddr: remote.nodeAddr, destAddr: local.nodeAddr, payload: cpFrame }).subarray(1),
+    );
+    expect(coordsOnService).toEqual(cpCoords);
+    await node.stop();
+  });
+
   it("rejects forwarded LookupResponse from a peer that was never queried", async () => {
     const [origin, transit, queried, bystander, target] = await Promise.all(
       [0x11, 0x22, 0x33, 0x44, 0x55].map((b) => identityFromSecretKey(new Uint8Array(32).fill(b))),

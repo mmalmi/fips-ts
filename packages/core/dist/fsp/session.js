@@ -22,6 +22,8 @@ export class FspSession {
     authenticatedPeerId;
     /** X-only identity proven by this handshake, retained across close. */
     get peerId() { return this.authenticatedPeerId; }
+    /** Peer coordinates from SessionSetup/SessionAck, exposed only after authentication. */
+    get authenticatedRemoteCoords() { return this.remoteCoords; }
     localEpoch;
     strictClient;
     hs;
@@ -34,6 +36,8 @@ export class FspSession {
     establishedMsg3;
     pendingRemoteDirectFspTransport = false;
     remoteDirectFspTransport = false;
+    pendingRemoteCoords;
+    remoteCoords;
     txCounter = 0n;
     sessionStartMs = 0;
     replay = new ReplayWindow();
@@ -95,6 +99,7 @@ export class FspSession {
         const noiseMsg = this.respondToXkMsg1(setup.handshakePayload);
         // XK Msg1 does not yet authenticate the initiator's static identity.
         this.pendingRemoteDirectFspTransport = (setup.flags & SESSION_FLAG_DIRECT_FSP_TRANSPORT) !== 0;
+        this.pendingRemoteCoords = setup.srcCoords.map((entry) => new Uint8Array(entry));
         const reply = encodeSessionAck({
             srcCoords: this.strictClient ? [this.identity.nodeAddr] : normalizeCoords(localCoords),
             destCoords: this.strictClient ? (remoteNodeAddr ? [remoteNodeAddr] : setup.srcCoords.slice(0, 1)) : setup.srcCoords,
@@ -131,6 +136,7 @@ export class FspSession {
         const ack = decodeSessionAck(packet);
         const noiseMsg = this.completeInitiatorXk(ack.handshakePayload);
         this.remoteDirectFspTransport = (ack.flags & SESSION_FLAG_DIRECT_FSP_TRANSPORT) !== 0;
+        this.remoteCoords = ack.srcCoords.map((entry) => new Uint8Array(entry));
         const reply = encodeSessionMsg3({ flags: 0, handshakePayload: noiseMsg });
         this.receivedSessionAck = new Uint8Array(packet);
         this.sentSessionMsg3 = new Uint8Array(reply);
@@ -216,6 +222,7 @@ export class FspSession {
         this.hs = undefined;
         this.tx = undefined;
         this.rx = undefined;
+        this.pendingRemoteCoords = undefined;
     }
     writeXkMsg1(roleErr) {
         if (this.role !== "initiator")
@@ -278,8 +285,11 @@ export class FspSession {
         if (!rs)
             throw new Error("XK responder did not capture remote static");
         this.remotePubkey = rs;
-        if (promoteDirect)
+        if (promoteDirect) {
             this.remoteDirectFspTransport = this.pendingRemoteDirectFspTransport;
+            this.remoteCoords = this.pendingRemoteCoords;
+        }
+        this.pendingRemoteCoords = undefined;
         this.establishedMsg3 = new Uint8Array(packet);
         this.finalize();
     }

@@ -49,6 +49,7 @@ export declare class FipsRouting {
     constructor(cfg: FipsRoutingConfig);
     get coords(): NodeAddr[];
     coordinatesFor(nodeAddrHex: string): NodeAddr[] | undefined;
+    cacheAuthenticatedCoordinates(nodeAddr: NodeAddr, coords: NodeAddr[]): void;
     /** Whether a currently usable carrier can still route to this identity. */
     hasUsableRoute(nodeAddrHex: string): boolean;
     stop(): void;
@@ -73,7 +74,10 @@ export declare class FipsRouting {
     private assertLookupAllowed;
     private refreshTransitRoute;
     private runOriginLookup;
-    sendFspToward(remoteNodeAddr: NodeAddr, fspFrame: OutboundSessionDatagram["payload"]): Promise<void>;
+    sendFspToward(remoteNodeAddr: NodeAddr, fspFrame: OutboundSessionDatagram["payload"], options?: {
+        allowTransportResolve?: boolean;
+        targetPubkey?: Uint8Array;
+    }): Promise<void>;
     sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void>;
     private sendSessionDatagramVia;
     learnReverseRoute(destinationNodeHex: string, nextHop: AdjacentPeer, pathMtu?: number): void;

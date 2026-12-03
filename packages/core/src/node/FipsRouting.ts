@@ -120,6 +120,10 @@ export class FipsRouting {
     return this.cfg.strictClient ? coords?.slice(0, 1) : coords;
   }
 
+  cacheAuthenticatedCoordinates(nodeAddr: NodeAddr, coords: NodeAddr[]): void {
+    this.cacheCoordinates(nodeAddr, coords);
+  }
+
   /** Whether a currently usable carrier can still route to this identity. */
   hasUsableRoute(nodeAddrHex: string): boolean {
     return this.nextHopFor(nodeAddrHex) !== undefined;
@@ -374,17 +378,17 @@ export class FipsRouting {
   }
 
   private async refreshTransitRoute(
-    target: NodeAddr, targetHex: string, previousHop?: AdjacentPeer, minMtu = 0,
+    target: NodeAddr, targetHex: string, previousHop?: AdjacentPeer, minMtu = 0, targetPubkey?: Uint8Array,
   ): Promise<string | undefined> {
     const existing = this.originLookups.get(targetHex);
     if (existing) {
       await existing.promise;
       if (existing.minMtu >= minMtu) return existing.nextHop;
-      return this.refreshTransitRoute(target, targetHex, previousHop, minMtu);
+      return this.refreshTransitRoute(target, targetHex, previousHop, minMtu, targetPubkey);
     }
     if (this.originLookupPeers(previousHop, minMtu).length === 0) throw new Error(`no route to ${targetHex}`);
     this.assertLookupAllowed(targetHex, previousHop, minMtu);
-    return this.runOriginLookup({ target, targetHex, minMtu, excludedPeer: previousHop });
+    return this.runOriginLookup({ target, targetHex, targetPubkey, minMtu, excludedPeer: previousHop });
   }
 
   private async runOriginLookup(args: {
@@ -411,11 +415,15 @@ export class FipsRouting {
     }
   }
 
-  async sendFspToward(remoteNodeAddr: NodeAddr, fspFrame: OutboundSessionDatagram["payload"]): Promise<void> {
+  async sendFspToward(
+    remoteNodeAddr: NodeAddr,
+    fspFrame: OutboundSessionDatagram["payload"],
+    options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array },
+  ): Promise<void> {
     await this.sendSessionDatagram({
       ttl: 64, pathMtu: FSP_DEFAULT_PATH_MTU,
       srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
-    });
+    }, undefined, options);
   }
 
   async sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void> {
@@ -783,12 +791,26 @@ export class FipsRouting {
     });
   }
 
-  private async sendSessionDatagram(datagram: OutboundSessionDatagram, previousHop?: AdjacentPeer): Promise<void> {
+  private async sendSessionDatagram(
+    datagram: OutboundSessionDatagram,
+    previousHop?: AdjacentPeer,
+    options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array },
+  ): Promise<void> {
     const destNodeHex = nodeAddrToHex(datagram.destAddr);
     let nextHop = this.nextHopFor(destNodeHex, previousHop);
     if (!nextHop && !previousHop) {
-      await this.resolveRoute(datagram.destAddr, destNodeHex);
-      nextHop = this.nextHopFor(destNodeHex, previousHop);
+      if (this.originLookupPeers().length > 0) {
+        try {
+          await this.refreshTransitRoute(datagram.destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
+          nextHop = this.nextHopFor(destNodeHex, previousHop);
+        } catch {
+          // Fall through to transport resolution when permitted.
+        }
+      }
+      if (!nextHop && options?.allowTransportResolve !== false) {
+        await this.resolveRoute(datagram.destAddr, destNodeHex);
+        nextHop = this.nextHopFor(destNodeHex, previousHop);
+      }
     }
     if (!nextHop && previousHop) {
       await this.refreshTransitRoute(datagram.destAddr, destNodeHex, previousHop);

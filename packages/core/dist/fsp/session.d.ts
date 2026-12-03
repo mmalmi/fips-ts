@@ -24,6 +24,8 @@ export declare class FspSession {
     private authenticatedPeerId?;
     /** X-only identity proven by this handshake, retained across close. */
     get peerId(): string | undefined;
+    /** Peer coordinates from SessionSetup/SessionAck, exposed only after authentication. */
+    get authenticatedRemoteCoords(): NodeAddr[] | undefined;
     private readonly localEpoch;
     private readonly strictClient;
     private hs?;
@@ -36,6 +38,8 @@ export declare class FspSession {
     private establishedMsg3?;
     private pendingRemoteDirectFspTransport;
     private remoteDirectFspTransport;
+    private pendingRemoteCoords?;
+    private remoteCoords?;
     private txCounter;
     private sessionStartMs;
     private replay;
