@@ -94,4 +94,55 @@ describe('BloomRouting debounce and tree-peer scoping', () => {
     }
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('computes exact split-horizon filters for tree and clientOnly peers and skips unchanged refreshes', async () => {
+    const [local, treeA, treeB, clientId, destA, destB] = await Promise.all(
+      [0x81, 0x82, 0x83, 0x84, 0x85, 0x86].map(b => identityFromSecretKey(new Uint8Array(32).fill(b))),
+    );
+    const filterA = BloomFilter.empty();
+    filterA.insertBytes(treeA.nodeAddr);
+    filterA.insertBytes(destA.nodeAddr);
+    const filterB = BloomFilter.empty();
+    filterB.insertBytes(treeB.nodeAddr);
+    filterB.insertBytes(destB.nodeAddr);
+    const peerA = {
+      pubkey: treeA.publicKey, pubkeyHex: toHex(treeA.publicKey),
+      link: {state: 'established'}, routingRoleSequence: 1n, inboundFilter: filterA, inboundFilterSequence: 1n,
+    } as AdjacentPeer;
+    const peerB = {
+      pubkey: treeB.publicKey, pubkeyHex: toHex(treeB.publicKey),
+      link: {state: 'established'}, routingRoleSequence: 1n, inboundFilter: filterB, inboundFilterSequence: 1n,
+    } as AdjacentPeer;
+    const clientPeer = {
+      pubkey: clientId.publicKey, pubkeyHex: toHex(clientId.publicKey),
+      link: {state: 'established'}, clientOnly: true,
+    } as AdjacentPeer;
+    const sent: AdjacentPeer[] = [];
+    const routing = new BloomRouting({
+      identity: local, forwarding: true, logger: noopLogger,
+      getPeers: () => [peerA, peerB, clientPeer],
+      isTreePeer: (_addr, hex) => hex === toHex(treeA.nodeAddr) || hex === toHex(treeB.nodeAddr),
+      sendLinkMessage: async (peer) => { sent.push(peer); },
+      emitError: () => {},
+    });
+    try {
+      await routing.sendAll();
+      expect(sent).toHaveLength(3);
+      expect(peerA.outboundFilter?.containsBytes(destA.nodeAddr)).toBe(false);
+      expect(peerA.outboundFilter?.containsBytes(destB.nodeAddr)).toBe(true);
+      expect(peerA.outboundFilter?.containsBytes(clientId.nodeAddr)).toBe(true);
+      expect(peerB.outboundFilter?.containsBytes(destA.nodeAddr)).toBe(true);
+      expect(peerB.outboundFilter?.containsBytes(destB.nodeAddr)).toBe(false);
+      expect(clientPeer.outboundFilter?.containsBytes(clientId.nodeAddr)).toBe(false);
+      expect(clientPeer.outboundFilter?.containsBytes(destA.nodeAddr)).toBe(true);
+      expect(clientPeer.outboundFilter?.containsBytes(destB.nodeAddr)).toBe(true);
+
+      // Unchanged refresh must emit 0 announcements.
+      sent.length = 0;
+      await routing.sendAll();
+      expect(sent).toHaveLength(0);
+    } finally {
+      routing.stop();
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { BloomFilter } from "../bloom/index.js";
+import { BloomAggregate, BloomFilter } from "../bloom/index.js";
 import { buildFilterAnnounce, decodeFilterAnnouncePayload, encodeFilterAnnouncePayload, } from "../protocol/filter.js";
 import { LinkMessageType } from "../protocol/link.js";
 import { noopLogger } from "../transport/types.js";
@@ -101,7 +101,7 @@ export class BloomRouting {
     async dispatchPeers(peers, flushing = false) {
         if (peers.length === 0)
             return;
-        const nowMs = Date.now();
+        const nowMs = performance.now();
         const ready = [];
         for (const peer of peers) {
             if (!flushing && this.deferredPeers.has(peer))
@@ -118,12 +118,18 @@ export class BloomRouting {
         }
         if (ready.length === 0)
             return;
-        const sources = this.collectFilterSources();
-        const sourcePeers = new Set(sources.map((source) => source.peer));
-        const fullFilter = this.buildFilter(sources, undefined);
+        if (!this.cfg.forwarding) {
+            await Promise.allSettled(ready.map((peer) => this.send(peer, this.selfFilter)));
+            return;
+        }
+        const { aggregate, exclusions } = this.buildAggregate();
+        let fullFilter;
         await Promise.allSettled(ready.map((peer) => {
-            const filter = sourcePeers.has(peer) ? this.buildFilter(sources, peer) : fullFilter;
-            return this.send(peer, filter);
+            const excluded = exclusions.get(peer);
+            if (aggregate.matchesExcluding(excluded, peer.outboundFilter))
+                return Promise.resolve();
+            const filter = excluded ? aggregate.forPeerExcluding(excluded) : (fullFilter ??= aggregate.toFilter());
+            return this.send(peer, filter, true);
         }));
     }
     nextAllowedMs(peer, nowMs) {
@@ -163,11 +169,24 @@ export class BloomRouting {
         const active = pending.filter((peer) => peer.link.state === "established" && this.shouldAnnounceTo(peer));
         await this.dispatchPeers(active, true);
     }
-    async send(peer, precomputed) {
+    async send(peer, precomputed, verifiedChanged = false) {
         if (this.cfg.strictClient || peer.link.state !== "established")
             return;
-        const filter = precomputed ?? this.buildFilter(this.collectFilterSources(), peer);
-        if (peer.outboundFilter?.equals(filter))
+        let filter = precomputed;
+        if (!filter) {
+            if (!this.cfg.forwarding) {
+                filter = this.selfFilter;
+            }
+            else {
+                const { aggregate, exclusions } = this.buildAggregate();
+                const excluded = exclusions.get(peer);
+                if (aggregate.matchesExcluding(excluded, peer.outboundFilter))
+                    return;
+                filter = excluded ? aggregate.forPeerExcluding(excluded) : aggregate.toFilter();
+                verifiedChanged = true;
+            }
+        }
+        if (!verifiedChanged && peer.outboundFilter?.equals(filter))
             return;
         const previous = peer.outboundFilter;
         peer.outboundFilter = filter;
@@ -181,41 +200,26 @@ export class BloomRouting {
                 peer.outboundFilter = previous;
             throw error;
         }
-        this.recordSend(peer, Date.now());
+        this.recordSend(peer, performance.now());
         if (this.debugEnabled) {
             this.cfg.logger.debug("filter announce sent", peerNodeKey(peer), "entries-bits", filter.countOnes());
         }
     }
-    collectFilterSources() {
-        if (!this.cfg.forwarding)
-            return [];
-        const sources = [];
+    buildAggregate() {
+        const aggregate = new BloomAggregate(this.selfFilter);
+        const exclusions = new Map();
         for (const peer of this.cfg.getPeers()) {
             if (peer.link.state !== "established")
                 continue;
             if (peer.clientOnly) {
-                sources.push({ peer, nodeAddr: peerNodeAddr(peer) });
+                exclusions.set(peer, aggregate.addBytes(peerNodeAddr(peer)));
             }
             else if (peer.inboundFilter && this.cfg.isTreePeer(peerNodeAddr(peer), peerNodeKey(peer))) {
-                sources.push({ peer, filter: peer.inboundFilter });
+                aggregate.addFilter(peer.inboundFilter);
+                exclusions.set(peer, peer.inboundFilter);
             }
         }
-        return sources;
-    }
-    buildFilter(sources, excludedPeer) {
-        if (sources.length === 0 || (excludedPeer !== undefined && sources.length === 1 && sources[0].peer === excludedPeer)) {
-            return this.selfFilter;
-        }
-        const filter = this.selfFilter.clone();
-        for (const source of sources) {
-            if (source.peer === excludedPeer)
-                continue;
-            if (source.nodeAddr)
-                filter.insertBytes(source.nodeAddr);
-            else if (source.filter)
-                filter.merge(source.filter);
-        }
-        return filter;
+        return { aggregate, exclusions };
     }
 }
 //# sourceMappingURL=BloomRouting.js.map

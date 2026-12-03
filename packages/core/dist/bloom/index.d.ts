@@ -14,8 +14,13 @@ export declare const DEFAULT_HASH_COUNT = 5;
 export declare const SIZE_CLASS_BYTES: readonly [512, 1024, 2048, 4096];
 export declare class BloomError extends Error {
 }
+declare const BLOOM_BITS: unique symbol;
+declare const BLOOM_WORDS: unique symbol;
 export declare class BloomFilter {
+    readonly [BLOOM_BITS]: Uint8Array;
+    readonly [BLOOM_WORDS]: Uint32Array | undefined;
     private readonly bits;
+    private readonly words;
     private readonly bitMask;
     readonly numBits: number;
     readonly hashCount: number;
@@ -47,5 +52,32 @@ export declare class BloomFilter {
     get numBytes(): number;
     /** Rust-compatible: h1 = LE u64 from SHA-256[0..8]; h2 = LE u64 from SHA-256[8..16]. */
     private probeDigest;
+    /** Deduplicated bit positions for `data` under this filter's parameters. */
+    bitIndices(data: Uint8Array): number[];
 }
+export type BloomExclusion = BloomFilter | readonly number[];
+/**
+ * O(D) split-horizon Bloom aggregator (mirrors Rust `OutgoingBloomAggregate`).
+ * Tracks `combined` (bits set by >= 1 source) and `shared` (bits set by >= 2
+ * sources) so any single peer's contribution can be excluded in O(1) word ops
+ * and unchanged outbound filters can be skipped without allocation.
+ */
+export declare class BloomAggregate {
+    private readonly base;
+    private readonly combined;
+    private readonly shared;
+    private readonly combinedW;
+    private readonly sharedW;
+    readonly numBits: number;
+    readonly hashCount: number;
+    constructor(base: BloomFilter);
+    addFilter(filter: BloomFilter): void;
+    /** Add a single-identity source (e.g. clientOnly peer) and return its exclusion token. */
+    addBytes(data: Uint8Array): number[];
+    /** Zero-allocation check: whether `last` already equals this aggregate excluding `excluded`. */
+    matchesExcluding(excluded: BloomExclusion | undefined, last: BloomFilter | undefined): boolean;
+    toFilter(): BloomFilter;
+    forPeerExcluding(excluded: BloomExclusion | undefined): BloomFilter;
+}
+export {};
 //# sourceMappingURL=index.d.ts.map

@@ -34,8 +34,7 @@ export declare class BloomRouting {
     private scheduleFlush;
     private flushDeferred;
     private send;
-    private collectFilterSources;
-    private buildFilter;
+    private buildAggregate;
 }
 export {};
 //# sourceMappingURL=BloomRouting.d.ts.map

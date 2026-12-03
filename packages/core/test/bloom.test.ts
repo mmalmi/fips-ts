@@ -13,6 +13,7 @@ import {
   DEFAULT_HASH_COUNT,
   bytesEqual,
 } from "../src/index.js";
+import { BloomAggregate } from "../src/bloom/index.js";
 
 function makeNodeAddr(val: number): Uint8Array {
   const bytes = new Uint8Array(16);
@@ -189,6 +190,55 @@ describe("BloomFilter (Rust bloom/tests.rs)", () => {
       expect(bytesEqual(dest.subarray(3, 3 + f.numBytes), f.asBytes())).toBe(true);
       expect(dest[2]).toBe(0xee);
       expect(dest[3 + f.numBytes]).toBe(0xee);
+    }
+  });
+
+  it("matches wordwise equals/isEmpty and BloomAggregate split-horizon on aligned and unaligned sizes", () => {
+    for (const numBits of [DEFAULT_FILTER_SIZE_BITS, 88]) {
+      const base = BloomFilter.withParams(numBits, 5);
+      expect(base.isEmpty()).toBe(true);
+      base.insertBytes(makeNodeAddr(1));
+      expect(base.isEmpty()).toBe(false);
+
+      const peerA = BloomFilter.withParams(numBits, 5);
+      peerA.insertBytes(makeNodeAddr(2));
+      peerA.insertBytes(makeNodeAddr(9)); // shared with peerB
+      const peerB = BloomFilter.withParams(numBits, 5);
+      peerB.insertBytes(makeNodeAddr(3));
+      peerB.insertBytes(makeNodeAddr(9));
+      const clientAddr = makeNodeAddr(4);
+
+      const agg = new BloomAggregate(base);
+      agg.addFilter(peerA);
+      agg.addFilter(peerB);
+      const clientToken = agg.addBytes(clientAddr);
+
+      // Naive reference split-horizon for each source
+      const expectWithoutA = base.union(peerB);
+      expectWithoutA.insertBytes(clientAddr);
+      const expectWithoutB = base.union(peerA);
+      expectWithoutB.insertBytes(clientAddr);
+      const expectWithoutClient = base.union(peerA).union(peerB);
+      const expectAll = expectWithoutClient.clone();
+      expectAll.insertBytes(clientAddr);
+
+      expect(agg.forPeerExcluding(peerA).equals(expectWithoutA)).toBe(true);
+      expect(agg.forPeerExcluding(peerB).equals(expectWithoutB)).toBe(true);
+      expect(agg.forPeerExcluding(clientToken).equals(expectWithoutClient)).toBe(true);
+      expect(agg.forPeerExcluding(undefined).equals(expectAll)).toBe(true);
+      expect(agg.toFilter().equals(expectAll)).toBe(true);
+
+      expect(agg.matchesExcluding(peerA, expectWithoutA)).toBe(true);
+      expect(agg.matchesExcluding(peerB, expectWithoutB)).toBe(true);
+      expect(agg.matchesExcluding(clientToken, expectWithoutClient)).toBe(true);
+      expect(agg.matchesExcluding(undefined, expectAll)).toBe(true);
+
+      // Flipping high bit (bit 31 of word 0) must fail matchesExcluding (unsigned >>> 0 check)
+      const mutatedBytes = expectWithoutA.asBytes();
+      mutatedBytes[3] = (mutatedBytes[3]! ^ 0x80) & 0xff;
+      const mutated = BloomFilter.fromBytes(mutatedBytes, 5);
+      expect(agg.matchesExcluding(peerA, mutated)).toBe(false);
+      expect(agg.matchesExcluding(clientToken, expectAll)).toBe(false);
     }
   });
 });

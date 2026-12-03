@@ -237,7 +237,7 @@ export class FspSessionManager {
         void this.requestExtensions(session);
     }
     async recoverMissingSession(nodeAddr, nodeHex) {
-        const now = Date.now();
+        const now = performance.now();
         for (const [key, recovery] of this.missingSessionRecoveries) {
             if (recovery.expiresAtMs <= now) {
                 recovery.abort.abort();
@@ -262,7 +262,7 @@ export class FspSessionManager {
             this.cfg.logger.debug("missing FSP session recovery failed", nodeHex, error);
             const recovery = this.missingSessionRecoveries.get(nodeHex);
             if (recovery?.abort === abort)
-                recovery.expiresAtMs = Date.now() + MISSING_SESSION_RETRY_MS;
+                recovery.expiresAtMs = performance.now() + MISSING_SESSION_RETRY_MS;
         });
         this.missingSessionRecoveries.set(nodeHex, { abort, expiresAtMs: Infinity, promise });
         await promise;
@@ -275,7 +275,7 @@ export class FspSessionManager {
         if (session.fsp.state !== "established") {
             throw new Error(`FSP Established before handshake from ${srcNodeHex}`);
         }
-        this.prunePreviousFsp(session, Date.now());
+        this.prunePreviousFsp(session, performance.now());
         const established = parseFspEstablished(fspFrame, false);
         const receivedKBit = (established.flags & FSP_FLAG_K) !== 0;
         const selected = this.selectReceiveFsp(session, peer, srcNodeHex, receivedKBit, fspFrame);
@@ -353,7 +353,7 @@ export class FspSessionManager {
         session.previousFsp = {
             fsp: session.fsp,
             kBit: session.currentKBit,
-            expiresAtMs: Date.now() + FSP_REKEY_DRAIN_MS,
+            expiresAtMs: performance.now() + FSP_REKEY_DRAIN_MS,
         };
         session.fsp = receiveFsp;
         session.receiverReports?.resetEpoch();

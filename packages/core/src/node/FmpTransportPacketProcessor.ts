@@ -122,7 +122,7 @@ export class FmpTransportPacketProcessor {
           received.remoteAddr.addr, packet.length, phase);
       }
       if (phase === FMP_PHASE_ESTABLISHED) {
-        this.handleEstablished(received.remoteAddr, packet);
+        this.handleEstablished(received.remoteAddr, packet, peer);
       } else if (phase === FMP_PHASE_MSG1) {
         this.handleMsg1(transport, received.remoteAddr, key, peer, packet);
       } else if (phase === FMP_PHASE_MSG2) {
@@ -484,7 +484,7 @@ export class FmpTransportPacketProcessor {
   private drainAuthenticatedLink(
     peer: AdjacentPeer,
     link: FmpLink,
-    expiresAtMs = Date.now() + FMP_REPLACED_LINK_DRAIN_MS,
+    expiresAtMs = performance.now() + FMP_REPLACED_LINK_DRAIN_MS,
   ): void {
     if (link === peer.link || link === peer.pendingResponderLink) return;
     if (link.state !== "established") { link.close(); return; }
@@ -495,9 +495,9 @@ export class FmpTransportPacketProcessor {
     peer.drainingResponderLinks = draining;
   }
 
-  private handleEstablished(remoteAddr: TransportAddress, packet: Uint8Array): void {
+  private handleEstablished(remoteAddr: TransportAddress, packet: Uint8Array, hintPeer?: AdjacentPeer): void {
     const receiverIdx = parseFmpEstablished(packet).receiverIdx;
-    const match = this.matchEstablishedLink(receiverIdx);
+    const match = this.matchEstablishedLink(receiverIdx, hintPeer);
     if (!match) {
       this.cfg.logger.debug("ignored FMP Established with no matching receiver index",
         remoteAddr.transport, remoteAddr.addr, receiverIdx);
@@ -530,11 +530,20 @@ export class FmpTransportPacketProcessor {
     });
   }
 
-  private matchEstablishedLink(receiverIdx: number): {
+  private matchEstablishedLink(receiverIdx: number, hintPeer?: AdjacentPeer): {
     peer: AdjacentPeer;
     link: FmpLink;
     promotePending: boolean;
   } | undefined {
+    if (
+      hintPeer
+      && hintPeer.link.state === "established"
+      && hintPeer.link.localSessionIdx === receiverIdx
+      && hintPeer.pendingResponderLink?.localSessionIdx !== receiverIdx
+      && !hintPeer.drainingResponderLinks?.has(receiverIdx)
+    ) {
+      return { peer: hintPeer, link: hintPeer.link, promotePending: false };
+    }
     let match: { peer: AdjacentPeer; link: FmpLink; promotePending: boolean } | undefined;
     let nowMs = 0;
     const record = (peer: AdjacentPeer, link: FmpLink, promotePending: boolean): void => {
@@ -543,7 +552,7 @@ export class FmpTransportPacketProcessor {
     };
     for (const peer of this.cfg.peers.values()) {
       if (peer.drainingResponderLinks) {
-        if (nowMs === 0) nowMs = Date.now();
+        if (nowMs === 0) nowMs = performance.now();
         pruneDrainingResponderLinks(peer, nowMs);
         const draining = peer.drainingResponderLinks?.get(receiverIdx);
         if (draining) record(peer, draining.link, false);

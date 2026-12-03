@@ -689,7 +689,7 @@ export class FipsNode {
 
   private async sendHeartbeats(): Promise<void> {
     await this.routing.refreshClientRole();
-    const nowMs = Date.now();
+    const nowMs = performance.now();
     for (const peer of this.peers.values()) {
       pruneDrainingResponderLinks(peer, nowMs);
     }
