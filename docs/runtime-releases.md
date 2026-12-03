@@ -83,6 +83,7 @@ Before publishing a runtime tag and the six `.tgz` assets:
 
 | Cohort | core | browser | ethernet | memory | webrtc | websocket | Highlights |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `runtime-v0.0.69` | 0.0.64 | 0.0.29 | 0.0.46 | 0.0.24 | 0.0.68 | 0.0.22 | O(D) split-horizon `BloomAggregate`, word-wide `BloomFilter` ops, O(1) FMP established ingress, and monotonic routing/debounce/session deadlines; Rust-compatible FMP/FSP AEAD bounds, unicast Ethernet MAC validation, bounded Nostr advert & WebRTC replay checks; authenticated handshake/CP coordinate caching and non-circular link-negotiation route refresh. |
 | `runtime-v0.0.68` | 0.0.63 | 0.0.28 | 0.0.45 | 0.0.23 | 0.0.67 | 0.0.21 | Security hardening across Noise handshake validation, FMP peer/epoch protection, Bloom anti-poisoning, bounded FSP responder handshakes, routing/TreeAnnounce validation, and WebRTC signaling checks; automated release checks (`scripts/release.mjs`). |
 | `runtime-v0.0.67` | 0.0.62 | 0.0.27 | 0.0.44 | 0.0.22 | 0.0.66 | 0.0.20 | Atomic inbound WebRTC admission capacity reservation; retain retired FMP startup epochs for active peers (<=8/identity). |
 | `runtime-v0.0.66` | 0.0.61 | 0.0.26 | 0.0.43 | 0.0.21 | 0.0.65 | 0.0.19 | Ignore Nostr adverts with JSON `null` content during cached-advert restoration. |
