@@ -1,8 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LearnedRouteTable } from "../src/node/LearnedRouteTable.js";
 
 describe("Rust-compatible reply-learned route table", () => {
+  it("expires by elapsed time across wall-clock corrections", () => {
+    vi.useFakeTimers();
+    try {
+      const table = new LearnedRouteTable();
+      table.learn("dest", "hop", performance.now(), 1, 1);
+      vi.setSystemTime(Date.now() + 86_400_000);
+      expect(table.has("dest")).toBe(true);
+      vi.setSystemTime(Date.now() - 172_800_000);
+      vi.advanceTimersByTime(1_001);
+      expect(table.has("dest")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reinforces successful paths and expires them after the configured TTL", () => {
     const table = new LearnedRouteTable();
     table.learn("dest", "slow", 1_000, 300, 4);

@@ -1,3 +1,6 @@
+export declare const MAX_NOISE_CIPHERTEXT = 65535;
+export declare const MAX_NOISE_PLAINTEXT: number;
+export declare const MAX_TRANSPORT_PLAINTEXT = 65535;
 /**
  * Build the 12-byte ChaCha20-Poly1305 nonce per FIPS spec:
  *   4 bytes zero || 8 bytes LE counter

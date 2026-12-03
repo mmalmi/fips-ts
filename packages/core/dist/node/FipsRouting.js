@@ -295,7 +295,7 @@ export class FipsRouting {
         const peerKey = peerNodeKey(peer);
         if (this.cfg.getPeerByNodeAddr(peerKey) !== peer)
             return;
-        this.pruneLookupReversePaths(Date.now());
+        this.pruneLookupReversePaths(performance.now());
         const pending = [...this.lookupReversePaths.values()].filter((reverse) => nodeAddrToHex(reverse.request.target) === peerKey
             && peerNodeKey(reverse.peer) !== peerKey
             && !reverse.forwardedNextHops.has(peerKey)
@@ -324,7 +324,7 @@ export class FipsRouting {
     }
     /** Post-failure suppression keeps an offline target from triggering a fresh network-wide lookup. */
     assertLookupAllowed(targetHex, excludedPeer, minMtu = 0) {
-        if (!this.lookupBackoff.isSuppressed(targetHex, Date.now()))
+        if (!this.lookupBackoff.isSuppressed(targetHex, performance.now()))
             return;
         // A failure that never reached any peer earns one retry once a peer exists.
         if (this.originLookupPeers(excludedPeer, minMtu).length > 0
@@ -362,7 +362,7 @@ export class FipsRouting {
         }
         catch (error) {
             if (pending.timedOut)
-                this.lookupBackoff.recordFailure(args.targetHex, Date.now(), args.retryWhenReachable);
+                this.lookupBackoff.recordFailure(args.targetHex, performance.now(), args.retryWhenReachable);
             throw error;
         }
         finally {
@@ -394,21 +394,21 @@ export class FipsRouting {
             return;
         if (destinationNodeHex === this.localNodeAddrHex)
             return;
-        this.learnedRoutes.learn(destinationNodeHex, peerNodeKey(nextHop), Date.now(), REPLY_LEARNED_ROUTE_TTL_SECONDS, MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION, pathMtu);
+        this.learnedRoutes.learn(destinationNodeHex, peerNodeKey(nextHop), performance.now(), REPLY_LEARNED_ROUTE_TTL_SECONDS, MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION, pathMtu);
     }
     broadcastTreeAnnounce() {
         if (this.pendingTreeBroadcast)
             return this.pendingTreeBroadcast;
         if (this.treeBroadcastTimer)
             return Promise.resolve();
-        const nowMs = Date.now();
+        const nowMs = performance.now();
         const elapsed = nowMs - this.lastTreeBroadcastMs;
         const flush = async () => {
-            const started = Date.now();
+            const started = performance.now();
             this.treeBurstUsed = started - this.lastTreeBroadcastMs < TREE_ANNOUNCE_DEBOUNCE_MS * 2;
             this.lastTreeBroadcastMs = started;
             await this.sendTreeAnnounceToAll();
-            this.lastTreeBroadcastMs = Date.now();
+            this.lastTreeBroadcastMs = performance.now();
         };
         if (this.treeBurstUsed && elapsed < TREE_ANNOUNCE_DEBOUNCE_MS) {
             this.treeBroadcastTimer = setTimeout(() => { this.treeBroadcastTimer = undefined; void flush(); }, TREE_ANNOUNCE_DEBOUNCE_MS - elapsed);
@@ -511,7 +511,7 @@ export class FipsRouting {
             return;
         }
         const reverseKey = lookupReverseKey(request.requestId, request.target);
-        this.pruneLookupReversePaths(Date.now());
+        this.pruneLookupReversePaths(performance.now());
         const existingReverse = this.lookupReversePaths.get(reverseKey);
         if (existingReverse && peerNodeKey(existingReverse.peer) !== peerNodeKey(sourcePeer))
             return;
@@ -522,7 +522,7 @@ export class FipsRouting {
             this.cfg.logger.debug("lookup request not forwarded", targetHex, "no-next-hop");
             return;
         }
-        if (!this.lookupForwardLimiter.admit(peerNodeKey(sourcePeer), targetHex, Date.now())) {
+        if (!this.lookupForwardLimiter.admit(peerNodeKey(sourcePeer), targetHex, performance.now())) {
             if (allowDeferral && !existingReverse)
                 this.deferLookupForward(sourcePeer, request, targetHex);
             this.cfg.logger.debug("lookup request not forwarded", targetHex, "rate-limited");
@@ -556,7 +556,7 @@ export class FipsRouting {
     recordLookupReversePath(reverseKey, sourcePeer, request) {
         const reverse = {
             peer: sourcePeer,
-            expiresAtMs: Date.now() + LOOKUP_REVERSE_PATH_TTL_MS,
+            expiresAtMs: performance.now() + LOOKUP_REVERSE_PATH_TTL_MS,
             forwardedNextHops: new Set(),
             request: { ...request, ttl: request.ttl - 1 },
         };
@@ -606,7 +606,7 @@ export class FipsRouting {
     /** Hold one rate-limited request per target until that target's next forwarding slot. */
     deferLookupForward(sourcePeer, request, targetHex) {
         const ingressKey = peerNodeKey(sourcePeer);
-        const nowMs = Date.now();
+        const nowMs = performance.now();
         const dueMs = this.lookupForwardLimiter.nextSlotMs(ingressKey, targetHex, nowMs);
         if (dueMs === undefined)
             return;
@@ -648,7 +648,7 @@ export class FipsRouting {
         const response = decodeLookupResponse(payload);
         this.cfg.assertNodeAllowed?.(response.target);
         const reverseKey = lookupReverseKey(response.requestId, response.target);
-        this.pruneLookupReversePaths(Date.now());
+        this.pruneLookupReversePaths(performance.now());
         const reverse = this.lookupReversePaths.get(reverseKey);
         if (!reverse || reverse.peer === sourcePeer || !reverse.forwardedNextHops.has(peerNodeKey(sourcePeer))) {
             this.cfg.logger.debug("lookup response not forwarded", nodeAddrToHex(response.target));
@@ -758,7 +758,7 @@ export class FipsRouting {
             await sendFrame(datagram.payload, datagram);
         }
     }
-    pathMtuFor(destination, peer, nowMs = Date.now()) {
+    pathMtuFor(destination, peer, nowMs = performance.now()) {
         const nextHop = peerNodeKey(peer);
         const capacity = frameCapacity(peer);
         const verified = destination === nextHop
@@ -767,7 +767,7 @@ export class FipsRouting {
         return Math.min(capacity, verified);
     }
     nextHopFor(destNodeHex, excludedPeer, minMtu = 0) {
-        const nowMs = minMtu > 0 || this.cfg.routingMode === "reply_learned" ? Date.now() : 0;
+        const nowMs = minMtu > 0 || this.cfg.routingMode === "reply_learned" ? performance.now() : 0;
         const usablePeer = (nodeHex) => {
             const peer = selectCarrier(this.cfg.getPeerByNodeAddr(nodeHex), this.cfg.getPeers(), excludedPeer, minMtu);
             return peer && (minMtu === 0 || this.pathMtuFor(destNodeHex, peer, nowMs) >= minMtu) ? peer : undefined;

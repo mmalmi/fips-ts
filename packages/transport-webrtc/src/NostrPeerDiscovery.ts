@@ -12,7 +12,10 @@ export const FIPS_PROTOCOL_VERSION = "1";
 export const DEFAULT_FIPS_ADVERT_TTL_MS = 60 * 60 * 1_000;
 const RELAY_OPERATION_WARMUP_MS = 1_500;
 const MAX_VERIFIED_EVENT_SIGS = 512;
-const MAX_ADVERT_CONTENT_CHARS = 16 * 1_024;
+const MAX_ADVERT_CONTENT_BYTES = 8 * 1_024;
+const MAX_ADVERT_ENTRIES = 32;
+const utf8 = new TextEncoder();
+
 const MAX_ADVERT_TAGS = 64;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const HEX_128_RE = /^[0-9a-f]{128}$/;
@@ -69,6 +72,12 @@ export class NostrPeerDiscovery {
   async publishAdvert(advert: FipsAdvertContent): Promise<void> {
     if (this.stopped) throw new Error("Peer discovery is stopped");
     const expiresAt = Math.floor((Date.now() + this.advertTtlMs) / 1_000);
+    const content = JSON.stringify({
+      ...advert,
+      endpoints: advert.endpoints.slice(0, MAX_ADVERT_ENTRIES),
+      stunServers: advert.stunServers.slice(0, MAX_ADVERT_ENTRIES),
+    });
+    if (!fitsAdvertContent(content)) throw new RangeError("discovery advert exceeds 8 KiB");
     const event = signEvent(this.identity, {
       created_at: Math.floor(Date.now() / 1_000),
       kind: FIPS_ADVERT_KIND,
@@ -78,7 +87,7 @@ export class NostrPeerDiscovery {
         ["version", FIPS_PROTOCOL_VERSION],
         ["expiration", String(expiresAt)],
       ],
-      content: JSON.stringify(advert),
+      content,
     });
     if (this.provider) { await this.provider.publish(event); return; }
     const results = await Promise.all(this.relays.map(async (relay) => {
@@ -109,14 +118,8 @@ export class NostrPeerDiscovery {
       const now = Date.now();
       const expiry = advertExpiryMs(event, this.advertTtlMs, now);
       if (expiry === undefined || expiry <= now) return;
-      let advert: FipsAdvertContent;
-      try {
-        advert = JSON.parse(event.content) as FipsAdvertContent;
-      } catch { return; }
-      if (!advert || typeof advert !== "object" || Array.isArray(advert)
-        || advert.identifier !== FIPS_ADVERT_IDENTIFIER
-        || advert.version !== 1 || !Array.isArray(advert.endpoints)) return;
-      if (!this.verifyCachedEvent(event)) return;
+      const advert = parseAdvertContent(event.content);
+      if (!advert || !this.verifyCachedEvent(event)) return;
       cb(event, advert, source);
     };
     if (this.provider) {
@@ -207,16 +210,48 @@ function tagValue(event: NostrEvent, tagName: string): string | undefined {
   return event.tags.find((tag) => tag[0] === tagName)?.[1];
 }
 
+function fitsAdvertContent(content: string): boolean {
+  return content.length <= MAX_ADVERT_CONTENT_BYTES && utf8.encode(content).length <= MAX_ADVERT_CONTENT_BYTES;
+}
+
+function parseAdvertContent(content: string): FipsAdvertContent | undefined {
+  let advert: FipsAdvertContent & { signalRelays?: unknown };
+  try {
+    advert = JSON.parse(content);
+  } catch { return undefined; }
+  if (!advert || typeof advert !== "object" || Array.isArray(advert)
+    || advert.identifier !== FIPS_ADVERT_IDENTIFIER || advert.version !== 1
+    || !Array.isArray(advert.endpoints) || advert.endpoints.length > MAX_ADVERT_ENTRIES) return;
+  // Native peers can omit relay and STUN hints, or encode them as null.
+  for (const hints of [advert.stunServers, advert.signalRelays]) {
+    if (hints != null && (!Array.isArray(hints) || hints.length > MAX_ADVERT_ENTRIES)) return;
+  }
+  return advert;
+}
+
 function isValidAdvertEvent(value: unknown): value is NostrEvent {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const event = value as Record<string, unknown>;
   return typeof event.id === "string" && HEX_64_RE.test(event.id)
     && typeof event.pubkey === "string" && HEX_64_RE.test(event.pubkey)
     && typeof event.sig === "string" && HEX_128_RE.test(event.sig)
-    && typeof event.content === "string" && event.content.length <= MAX_ADVERT_CONTENT_CHARS
+    && typeof event.content === "string" && fitsAdvertContent(event.content)
     && Number.isSafeInteger(event.created_at)
     && Number.isSafeInteger(event.kind)
     && Array.isArray(event.tags)
     && event.tags.length <= MAX_ADVERT_TAGS
-    && event.tags.every((tag) => Array.isArray(tag) && tag.every((item) => typeof item === "string"));
+    && boundedAdvertTags(event.tags);
+}
+
+function boundedAdvertTags(tags: unknown[]): boolean {
+  let remaining = MAX_ADVERT_CONTENT_BYTES;
+  for (const tag of tags) {
+    if (!Array.isArray(tag) || tag.length > MAX_ADVERT_TAGS) return false;
+    for (const item of tag) {
+      if (typeof item !== "string" || item.length > remaining) return false;
+      remaining -= utf8.encode(item).length + 1;
+      if (remaining < 0) return false;
+    }
+  }
+  return true;
 }

@@ -35,6 +35,9 @@ export interface CachedSignal {
 /** Bounded idempotency for authenticated retransmissions of the same SDP. */
 export declare class WebRtcSignalCache {
     private readonly entries;
+    private readonly seenUntil;
+    checkReplaySlot(signal: WebRtcSignal, now: number): void;
+    markSeen(signal: WebRtcSignal): void;
     duplicate(signal: WebRtcSignal, remote: string): CachedSignal | undefined;
     remember(signal: WebRtcSignal, remote: string): CachedSignal | undefined;
     rememberResponse(cached: CachedSignal, response: WebRtcSignal, isLive?: () => boolean): void;

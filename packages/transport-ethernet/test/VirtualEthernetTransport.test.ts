@@ -102,6 +102,20 @@ async function startedTransport(options: {
 }
 
 describe("VirtualEthernetTransport Rust frame compatibility", () => {
+  it("refuses group destinations before connecting or sending data", async () => {
+    const { transport, port } = await startedTransport();
+    try {
+      for (const mac of ["01:00:5e:00:00:01", "ff:ff:ff:ff:ff:ff"]) {
+        const address = { transport: transport.type, addr: mac };
+        await expect(transport.connect(address)).rejects.toThrow(/unicast/);
+        await expect(transport.send(address, new Uint8Array([1]))).rejects.toThrow(/unicast/);
+      }
+      expect(port.sent).toHaveLength(0);
+    } finally {
+      await transport.stop();
+    }
+  });
+
   it("emits and accepts exact Rust FIPS data-frame bytes, trimming Ethernet padding", async () => {
     const { packets, port, transport } = await startedTransport();
     try {

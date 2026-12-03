@@ -4,6 +4,7 @@ import {
   FSP_FLAG_DIRECT_TRANSPORT,
   FSP_MSG_DATA,
   DirectFspTransportReassembler,
+  decodeFspEstablished,
   FspSession,
   identityFromSecretKey,
   segmentDirectFspTransportRecord,
@@ -14,7 +15,7 @@ const itIfBridge = bridgeAvailable() ? it : it.skip;
 const RUST_INITIATOR_SK_HEX = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
 
 describe("FSP routed-session interop: Rust initiator -> TS responder", () => {
-  itIfBridge("exchanges SessionSetup/Ack/Msg3 and direct service data", async () => {
+  itIfBridge("uses baseline framing towards TypeScript and direct framing towards an advertising Rust peer", async () => {
     const identity = await identityFromSecretKey(new Uint8Array(32).fill(0xd4));
     const bridge = spawnBridge("fsp-session-initiator", RUST_INITIATOR_SK_HEX);
     try {
@@ -33,7 +34,10 @@ describe("FSP routed-session interop: Rust initiator -> TS responder", () => {
       session.handleSessionMsg3(msg3);
       expect(session.state).toBe("established");
 
-      const incoming = session.decryptIncoming(await bridge.readFrame());
+      expect(session.remoteSupportsDirectFspTransport).toBe(true);
+      const rustRecord = await bridge.readFrame();
+      expect(decodeFspEstablished(rustRecord).flags).toBe(0);
+      const incoming = session.decryptIncoming(rustRecord);
       expect(incoming.msgType).toBe(FSP_MSG_DATA);
       const reply = new Uint8Array(65_525).map((_, index) => (0x72 + index * 31 + (index >> 8)) & 0xff);
       const record = session.encryptDatagram({

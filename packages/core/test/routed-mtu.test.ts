@@ -140,7 +140,7 @@ describe('routed signaling MTU', () => {
       for (let hop = 0; hop < 4; hop++) {
         const nextHop = hop === 0 ? nodeAddrToHex(narrow.node.identity.nodeAddr) : `stale-${hop}`;
         for (let score = 0; score < 4; score++) {
-          routes.learn(nodeAddrToHex(destination.node.identity.nodeAddr), nextHop, Date.now(), 300, 4, 1280);
+          routes.learn(nodeAddrToHex(destination.node.identity.nodeAddr), nextHop, performance.now(), 300, 4, 1280);
         }
       }
       const offer = signal(1100);

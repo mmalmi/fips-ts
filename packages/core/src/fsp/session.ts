@@ -5,7 +5,7 @@
  * payload).
  */
 
-import { aeadOpen, aeadSealInto } from "../crypto/aead.js";
+import { aeadOpen, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
 import { ReplayWindow } from "../crypto/replay.js";
 import { readU16le, readU32le, writeU16le, writeU32le } from "../codec/binary.js";
 import { bytesEqual, toHex } from "../codec/hex.js";
@@ -370,7 +370,6 @@ export class FspSession {
   ): Uint8Array {
     if (this.state !== "established" || !this.tx) throw new Error("FSP not established");
     if (this.txCounter >= 0xffff_ffff_ffff_ffffn) throw new Error("FSP nonce exhausted");
-    const counter = this.txCounter++;
     validateEstablishedFlags(flags);
     if (coords) {
       flags |= FSP_FLAG_CP;
@@ -383,6 +382,8 @@ export class FspSession {
     }
     const hasPorts = srcPort !== undefined;
     const innerLen = FSP_INNER_HEADER_LEN + (hasPorts ? 4 : 0) + payload.length;
+    if (innerLen > MAX_TRANSPORT_PLAINTEXT) throw new RangeError("Noise plaintext too large");
+    const counter = this.txCounter++;
     const { frame, payloadOffset } = allocateFspEstablishedFrame({ flags, counter }, innerLen, coords);
     writeU32le(frame, payloadOffset, Math.floor(performance.now() - this.sessionStartMs) >>> 0);
     frame[payloadOffset + 4] = msgType & 0xff;

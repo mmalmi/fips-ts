@@ -75,8 +75,9 @@ fn service_body(len: usize, salt: u8) -> Vec<u8> {
         .collect()
 }
 
-fn build_fsp_direct_service_record(
+fn build_fsp_service_record(
     session: &mut NoiseSession,
+    flags: u8,
     src_port: u16,
     dest_port: u16,
     body: &[u8],
@@ -94,7 +95,7 @@ fn build_fsp_direct_service_record(
     let counter = session.current_send_counter();
     let mut header = [0u8; FSP_HEADER_LEN];
     header[0] = FSP_PHASE_ESTABLISHED;
-    header[1] = FSP_FLAG_DIRECT_TRANSPORT;
+    header[1] = flags;
     header[2..4].copy_from_slice(&payload_len.to_le_bytes());
     header[4..12].copy_from_slice(&counter.to_le_bytes());
     let ciphertext = session
@@ -270,20 +271,19 @@ fn run_with_envelope(static_sk_hex: &str, session_envelope: bool) -> io::Result<
     }
 
     let msg2 = read_frame(&mut stdin)?;
-    let noise_msg2 = if session_envelope {
+    let (noise_msg2, direct_supported) = if session_envelope {
         if msg2.len() < 4 || msg2[0] != FSP_PHASE_MSG2 || msg2[1] != 0 {
             return Err(io::Error::other("bad SessionAck FSP prefix"));
         }
         let ack = SessionAck::decode(&msg2[4..])
             .map_err(|e| io::Error::other(format!("decode SessionAck: {e}")))?;
-        if !ack.supports_direct_fsp_transport() {
-            return Err(io::Error::other(
-                "SessionAck did not advertise direct FSP transport",
-            ));
-        }
-        ack.handshake_payload
+        let direct = ack.supports_direct_fsp_transport();
+        (ack.handshake_payload, direct)
     } else {
-        parse_fsp_handshake(&msg2, FSP_PHASE_MSG2, 57)?.to_vec()
+        (
+            parse_fsp_handshake(&msg2, FSP_PHASE_MSG2, 57)?.to_vec(),
+            true,
+        )
     };
     hs.read_xk_message_2(&noise_msg2)
         .map_err(|e| io::Error::other(format!("read_xk_message_2: {e:?}")))?;
@@ -303,7 +303,12 @@ fn run_with_envelope(static_sk_hex: &str, session_envelope: bool) -> io::Result<
         .into_session()
         .map_err(|e| io::Error::other(format!("into_session: {e:?}")))?;
     let rust_body = service_body(RUST_SERVICE_BODY_LEN, 0x31);
-    let rust_record = build_fsp_direct_service_record(&mut session, 0x1010, 0x2020, &rust_body)?;
+    let flags = if direct_supported {
+        FSP_FLAG_DIRECT_TRANSPORT
+    } else {
+        0
+    };
+    let rust_record = build_fsp_service_record(&mut session, flags, 0x1010, 0x2020, &rust_body)?;
     write_frame(&mut stdout, &rust_record)?;
 
     let (record_id, reply_record) = read_dfp1_record(&mut stdin)?;

@@ -79,6 +79,33 @@ describe("NostrPeerDiscovery", () => {
     ]);
   });
 
+  it("bounds signed adverts before delivery and emits only admissible local adverts", async () => {
+    const identity = await identityFromSecretKey(new Uint8Array(32).fill(0x27));
+    const relay = new FakeRelay();
+    const discovery = new NostrPeerDiscovery({ identity, relays: [relayClient(relay)] });
+    const advert = advertContent(toHex(identity.publicKey));
+    const received: string[] = [];
+    await discovery.subscribeAdverts(event => received.push(event.id));
+    const many = Array<string>(33).fill("stun:relay.test");
+    await discovery.publishAdvert({ ...advert, stunServers: many });
+    const valid = relay.published[0]!;
+    expect(JSON.parse(valid.content).stunServers).toHaveLength(32);
+    for (const change of [
+      { stunServers: many }, { signalRelays: many },
+      { endpoints: Array(33).fill(advert.endpoints[0]) },
+      { padding: "€".repeat(2800) },
+    ]) {
+      relay.emit(signEvent(identity, {
+        created_at: valid.created_at, kind: valid.kind, tags: valid.tags,
+        content: JSON.stringify({ ...advert, ...change }),
+      }));
+    }
+    await expect(discovery.publishAdvert({ ...advert, stunServers: ["x".repeat(8192)] })).rejects.toThrow(/8 KiB/);
+    relay.emit(valid);
+    expect(received).toEqual([valid.id]);
+    expect(relay.published).toHaveLength(1);
+  });
+
   it("accepts signed app-scoped adverts and reports their source relay", async () => {
     const local = await identityFromSecretKey(new Uint8Array(32).fill(0x22));
     const remote = await identityFromSecretKey(new Uint8Array(32).fill(0x33));

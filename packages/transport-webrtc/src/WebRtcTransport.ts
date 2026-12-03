@@ -86,7 +86,6 @@ export class WebRtcTransport implements Transport {
   private readonly autoConnectPeers = new Set<string>(); // by pubkeyHex
   private readonly pendingAutoConnects = new Set<string>(); // by pubkeyHex
   private readonly knownSessionIds = new Set<string>();
-  private readonly seenSessionIds = new Set<string>();
   private readonly signalCache = new WebRtcSignalCache();
   private readonly advertCache: WebRtcAdvertCache;
   private readonly peersWithTraffic = new Set<string>();
@@ -205,7 +204,6 @@ export class WebRtcTransport implements Transport {
     for (const sessionId of this.pendingInbound.keys()) this.clearPendingInbound(sessionId, true);
     this.pendingConnects.clear();
     this.knownSessionIds.clear();
-    this.seenSessionIds.clear();
     this.signalCache.clear();
     this.advertCache.clear();
     this.peersWithTraffic.clear();
@@ -537,17 +535,18 @@ export class WebRtcTransport implements Transport {
     const duplicate = this.signalCache.duplicate(signal, remotePubkeyHex);
     const valid = validateWebRtcSignal(signal, {
       knownNegotiationIds: this.knownSessionIds,
-      seenNegotiationIds: duplicate ? EMPTY_REPLAY_SET : this.seenSessionIds,
+      seenNegotiationIds: EMPTY_REPLAY_SET,
       nowMs,
     });
     if (duplicate) {
       await this.handleDuplicateSignal(valid, duplicate, remotePubkeyHex);
       return;
     }
+    this.signalCache.checkReplaySlot(valid, nowMs);
     if (valid.kind === "offer") {
       const cached = this.signalCache.remember(valid, remotePubkeyHex);
       if (!cached) throw new Error("WebRTC negotiation replay cache full");
-      this.rememberSeenSignal(valid);
+      this.signalCache.markSeen(valid);
       await this.processIncomingOffer(valid, remotePubkeyHex, cached);
       return;
     }
@@ -555,7 +554,7 @@ export class WebRtcTransport implements Transport {
     if (dial && dial.remotePubkeyHex !== remotePubkeyHex) {
       throw new Error(`WebRTC ${valid.kind} identity mismatch`);
     }
-    this.rememberSeenSignal(valid);
+    this.signalCache.markSeen(valid);
     if (!dial) return;
     if (valid.kind === "answer") {
       cancelOfferRetry(dial);
@@ -821,10 +820,6 @@ export class WebRtcTransport implements Transport {
 
   private rememberKnownSession(sessionId: string): void {
     storeBoundedId(this.knownSessionIds, sessionId, MAX_SESSION_IDS);
-  }
-
-  private rememberSeenSignal(signal: WebRtcSignal): void {
-    storeBoundedId(this.seenSessionIds, `${signal.negotiationId}:${signal.kind}`, MAX_SESSION_IDS);
   }
 
   private maxSpeculativeAutoConnects(): number {

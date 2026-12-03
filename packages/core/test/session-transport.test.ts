@@ -41,6 +41,17 @@ async function ikSessions(): Promise<{
 }
 
 describe("Session transport (Rust noise/tests.rs integration)", () => {
+  it("accepts a full Noise message and refuses larger messages before advancing either nonce", async () => {
+    const { itx, rrx } = await ikSessions();
+    const aad = new Uint8Array();
+    const plaintext = new Uint8Array(65_535 - 16);
+    expect(() => itx.encryptWithAd(aad, new Uint8Array(plaintext.length + 1))).toThrow(/too large/);
+    expect(() => rrx.decryptWithAd(aad, new Uint8Array(65_536))).toThrow(/too large/);
+    const encrypted = itx.encryptWithAd(aad, plaintext);
+    expect(encrypted.length).toBe(65_535);
+    expect(rrx.decryptWithAd(aad, encrypted)).toEqual(plaintext);
+  });
+
   it("test_multiple_messages: 100 ciphertexts each way decrypt correctly, counters end at 100", async () => {
     const { itx, irx, rtx, rrx } = await ikSessions();
     const aad = new Uint8Array(0);

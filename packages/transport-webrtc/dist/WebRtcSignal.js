@@ -1,5 +1,7 @@
 export class SignalValidationError extends Error {
 }
+const SIGNAL_TTL_MS = 60_000;
+const MAX_SEEN_SIGNALS = 1_024;
 const MAX_SDP_LENGTH = 48 * 1_024;
 const MAX_CANDIDATES = 32;
 const MAX_CANDIDATE_LENGTH = 2_048;
@@ -7,7 +9,7 @@ export function createWebRtcSignal(negotiationId, kind, payload = {}) {
     const createdAtMs = Date.now();
     return {
         version: 1, negotiationId, linkType: "webrtc", kind,
-        createdAtMs, expiresAtMs: createdAtMs + 60_000, payload,
+        createdAtMs, expiresAtMs: createdAtMs + SIGNAL_TTL_MS, payload,
     };
 }
 /** Retry only answers rejected by routing, never successfully sent signals. */
@@ -34,7 +36,11 @@ export function validateWebRtcSignal(message, ctx) {
     if (message.expiresAtMs <= message.createdAtMs) {
         throw new SignalValidationError("signal expiresAtMs must be after createdAtMs");
     }
-    if (message.createdAtMs > ctx.nowMs + 60_000) {
+    if (!Number.isSafeInteger(message.expiresAtMs) || !Number.isSafeInteger(message.createdAtMs)
+        || message.expiresAtMs - message.createdAtMs > SIGNAL_TTL_MS) {
+        throw new SignalValidationError("invalid WebRTC signal lifetime");
+    }
+    if (message.createdAtMs > ctx.nowMs + SIGNAL_TTL_MS) {
         throw new SignalValidationError("signal createdAtMs in future");
     }
     if (typeof message.payload !== "object" || message.payload === null || Array.isArray(message.payload)) {
@@ -86,6 +92,27 @@ function validateSignalSession(signal, ctx) {
 /** Bounded idempotency for authenticated retransmissions of the same SDP. */
 export class WebRtcSignalCache {
     entries = new Map();
+    // Small replay records outlive eviction of the larger cached SDP responses.
+    seenUntil = new Map();
+    checkReplaySlot(signal, now) {
+        const key = `${signal.negotiationId}:${signal.kind}`;
+        // A negotiation ID stays spent until expired entries are reclaimed for new IDs.
+        if (this.seenUntil.has(key)) {
+            throw new SignalValidationError("duplicate signal in replay window");
+        }
+        if (this.seenUntil.size < MAX_SEEN_SIGNALS)
+            return;
+        for (const [id, expiry] of this.seenUntil) {
+            if (expiry < now)
+                this.seenUntil.delete(id);
+        }
+        if (this.seenUntil.size >= MAX_SEEN_SIGNALS) {
+            throw new SignalValidationError("WebRTC negotiation replay cache full");
+        }
+    }
+    markSeen(signal) {
+        this.seenUntil.set(`${signal.negotiationId}:${signal.kind}`, signal.expiresAtMs);
+    }
     duplicate(signal, remote) {
         this.prune();
         const cached = this.entries.get(`${signal.negotiationId}:${signal.kind}`);
@@ -124,7 +151,7 @@ export class WebRtcSignalCache {
         cached.responseIsLive = isLive;
         cached.retryable = false;
     }
-    clear() { this.entries.clear(); }
+    clear() { this.entries.clear(); this.seenUntil.clear(); }
     prune() {
         const now = Date.now();
         for (const [key, value] of this.entries) {

@@ -104,9 +104,7 @@ export class VirtualEthernetTransport {
         this.requireStarted();
         if (addr.transport !== this.type)
             throw new Error("wrong transport");
-        const mac = formatMac(parseMac(addr.addr));
-        if (mac === "00:00:00:00:00:00")
-            throw new Error("destination MAC is all zeros");
+        const mac = formatMac(parsePeerMac(addr.addr));
         this.connected.set(mac, addr);
         this.ctx.onConnectionState?.({ remoteAddr: addr, state: "connected" });
     }
@@ -117,9 +115,7 @@ export class VirtualEthernetTransport {
         if (packet.length > this.mtu) {
             throw new Error(`packet ${packet.length} exceeds MTU ${this.mtu}`);
         }
-        const destination = parseMac(addr.addr);
-        if (isZeroMac(destination))
-            throw new Error("destination MAC is all zeros");
+        const destination = parsePeerMac(addr.addr);
         const frame = new Uint8Array(ETHERNET_HEADER_LENGTH + FIPS_ETHERNET_DATA_HEADER_LENGTH + packet.length);
         frame.set(destination, 0);
         frame.set(this.localMac, 6);
@@ -249,6 +245,14 @@ export class VirtualEthernetTransport {
         if (!this.ctx)
             throw new Error("virtual Ethernet transport not started");
     }
+}
+function parsePeerMac(address) {
+    const mac = parseMac(address);
+    if (isZeroMac(mac))
+        throw new Error("destination MAC is all zeros");
+    if ((mac[0] & 1) !== 0)
+        throw new Error("destination MAC must be unicast");
+    return mac;
 }
 function buildEthernetFrame(destination, source, payload) {
     const frame = new Uint8Array(ETHERNET_HEADER_LENGTH + payload.length);

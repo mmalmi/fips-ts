@@ -2,7 +2,7 @@
  * Noise CipherState — ChaCha20-Poly1305 with the FIPS nonce convention
  * (4 zero bytes || u64 LE counter). Empty key disables encryption (passthrough).
  */
-import { aeadOpen, aeadSeal } from "../crypto/aead.js";
+import { aeadOpen, aeadSeal, MAX_NOISE_CIPHERTEXT, MAX_NOISE_PLAINTEXT } from "../crypto/aead.js";
 const EMPTY_AAD = new Uint8Array(0);
 const ZERO_32 = new Uint8Array(32);
 export class CipherState {
@@ -28,6 +28,8 @@ export class CipherState {
     encryptWithAd(ad, plaintext) {
         if (!this.key)
             return plaintext;
+        if (plaintext.length > MAX_NOISE_PLAINTEXT)
+            throw new RangeError("Noise plaintext too large");
         if (this.n >= 0xffffffffffffffffn)
             throw new Error("Noise nonce exhausted");
         const ct = aeadSeal(this.key, this.n, plaintext, ad);
@@ -37,6 +39,8 @@ export class CipherState {
     decryptWithAd(ad, ciphertext) {
         if (!this.key)
             return ciphertext;
+        if (ciphertext.length > MAX_NOISE_CIPHERTEXT)
+            throw new RangeError("Noise ciphertext too large");
         if (this.n >= 0xffffffffffffffffn)
             throw new Error("Noise nonce exhausted");
         const pt = aeadOpen(this.key, this.n, ciphertext, ad);

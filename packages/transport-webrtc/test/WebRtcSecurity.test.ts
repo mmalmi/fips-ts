@@ -83,6 +83,11 @@ describe("WebRTC transport security regressions", () => {
     };
 
     expect(() => validateWebRtcSignal({
+      version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "offer",
+      createdAtMs: 10_000, expiresAtMs: 70_001, payload: { sdp: "v=0" },
+    }, baseCtx)).toThrow(/lifetime/);
+
+    expect(() => validateWebRtcSignal({
       version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "candidate",
       createdAtMs: 9_000, expiresAtMs: 20_000,
       payload: { candidates: [null] },

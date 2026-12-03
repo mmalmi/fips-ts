@@ -133,7 +133,7 @@ export class LearnedRouteTable {
     return nextHop;
   }
 
-  has(destination: string, nowMs = Date.now()): boolean {
+  has(destination: string, nowMs = performance.now()): boolean {
     const routes = this.routes.get(destination);
     if (!routes) return false;
     this.retainLive(routes, nowMs);

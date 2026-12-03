@@ -107,7 +107,7 @@ export class LearnedRouteTable {
         routes.sort(compareRoutes);
         return nextHop;
     }
-    has(destination, nowMs = Date.now()) {
+    has(destination, nowMs = performance.now()) {
         const routes = this.routes.get(destination);
         if (!routes)
             return false;

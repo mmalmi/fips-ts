@@ -721,6 +721,25 @@ describe('WebRTC unanswered negotiation retries', () => {
     expect(Reflect.get(Reflect.get(transport, 'signalCache'), 'entries').size).toBe(64)
   })
 
+  it('retains replay records until signal expiry when the full SDP cache churns', async () => {
+    const admit = vi.fn(async () => false)
+    const { transport } = await fixture(undefined, 2, 1, { allowIncomingPeer: admit })
+    await transport.close(remote)
+    const first = incomingOffer('first')
+    await transport.handleLinkNegotiation(remote.addr, first)
+    for (let i = 1; i < 1024; ++i) {
+      await transport.handleLinkNegotiation(remote.addr, incomingOffer(`offer-${i}`))
+    }
+    await expect(transport.handleLinkNegotiation(remote.addr, incomingOffer('overflow')))
+      .rejects.toThrow('replay cache full')
+    await expect(transport.handleLinkNegotiation(remote.addr, first)).rejects.toThrow('duplicate signal')
+    expect(admit).toHaveBeenCalledTimes(1024)
+    await vi.advanceTimersByTimeAsync(60_001)
+    await transport.handleLinkNegotiation(remote.addr, incomingOffer('fresh'))
+    expect(admit).toHaveBeenCalledTimes(1025)
+    expect(Reflect.get(transport, 'knownSessionIds').size).toBeLessThanOrEqual(1024)
+  })
+
   it('fails closed before admission when all 64 cache records are in flight', async () => {
     const gate = deferred<boolean>()
     const admit = vi.fn(() => gate.promise)
@@ -865,19 +884,7 @@ describe('WebRTC unanswered negotiation retries', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('bounds negotiation session ID caches and cleans up failed inbound connections', async () => {
-    const { transport } = await fixture(undefined, 2, 1, { allowIncomingPeer: async () => false })
-    await transport.close(remote)
-    for (let i = 0; i < 1_100; i++) {
-      await transport.handleLinkNegotiation(remote.addr, incomingOffer(`churn-${i}`))
-    }
-    const seenIds = Reflect.get(transport, 'seenSessionIds') as Set<string>
-    const knownIds = Reflect.get(transport, 'knownSessionIds') as Set<string>
-    expect(seenIds.size).toBe(1_024)
-    expect(seenIds.has('churn-0:offer')).toBe(false)
-    expect(seenIds.has('churn-1099:offer')).toBe(true)
-    expect(knownIds.size).toBeLessThanOrEqual(1_024)
-
+  it('cleans up failed inbound connections', async () => {
     const { transport: inboundTransport } = await fixture()
     await inboundTransport.handleLinkNegotiation(remote.addr, incomingOffer('inbound-fail-cleanup'))
     const inboundPc = FakePeerConnection.instances.at(-1)!
@@ -895,7 +902,6 @@ describe('WebRTC unanswered negotiation retries', () => {
     expect(inboundPc.connectionState).toBe('closed')
     expect(inboundPc.channel.readyState).toBe('closed')
     await inboundTransport.stop()
-    await transport.stop()
     expect(vi.getTimerCount()).toBe(0)
   })
 })

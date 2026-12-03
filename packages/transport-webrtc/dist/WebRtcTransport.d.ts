@@ -19,7 +19,6 @@ export declare class WebRtcTransport implements Transport {
     private readonly autoConnectPeers;
     private readonly pendingAutoConnects;
     private readonly knownSessionIds;
-    private readonly seenSessionIds;
     private readonly signalCache;
     private readonly advertCache;
     private readonly peersWithTraffic;
@@ -72,7 +71,6 @@ export declare class WebRtcTransport implements Transport {
     private speculativeAutoConnects;
     private autoConnectCapacityUsed;
     private rememberKnownSession;
-    private rememberSeenSignal;
     private maxSpeculativeAutoConnects;
 }
 //# sourceMappingURL=WebRtcTransport.d.ts.map

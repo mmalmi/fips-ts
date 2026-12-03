@@ -3,7 +3,7 @@
  * (4 zero bytes || u64 LE counter). Empty key disables encryption (passthrough).
  */
 
-import { aeadOpen, aeadSeal } from "../crypto/aead.js";
+import { aeadOpen, aeadSeal, MAX_NOISE_CIPHERTEXT, MAX_NOISE_PLAINTEXT } from "../crypto/aead.js";
 
 const EMPTY_AAD = new Uint8Array(0);
 const ZERO_32 = new Uint8Array(32);
@@ -33,6 +33,7 @@ export class CipherState {
   /** Encrypt with AEAD; advance nonce. */
   encryptWithAd(ad: Uint8Array, plaintext: Uint8Array): Uint8Array {
     if (!this.key) return plaintext;
+    if (plaintext.length > MAX_NOISE_PLAINTEXT) throw new RangeError("Noise plaintext too large");
     if (this.n >= 0xffff_ffff_ffff_ffffn) throw new Error("Noise nonce exhausted");
     const ct = aeadSeal(this.key, this.n, plaintext, ad);
     this.n += 1n;
@@ -41,6 +42,7 @@ export class CipherState {
 
   decryptWithAd(ad: Uint8Array, ciphertext: Uint8Array): Uint8Array {
     if (!this.key) return ciphertext;
+    if (ciphertext.length > MAX_NOISE_CIPHERTEXT) throw new RangeError("Noise ciphertext too large");
     if (this.n >= 0xffff_ffff_ffff_ffffn) throw new Error("Noise nonce exhausted");
     const pt = aeadOpen(this.key, this.n, ciphertext, ad);
     this.n += 1n;

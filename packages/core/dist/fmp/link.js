@@ -11,7 +11,7 @@
  *   - frame keep-alive and data packets with the split CipherStates
  *   - enforce replay window on the receive side
  */
-import { aeadOpen, aeadSealInto } from "../crypto/aead.js";
+import { aeadOpen, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
 import { ReplayWindow } from "../crypto/replay.js";
 import { readU32le, writeU32le } from "../codec/binary.js";
 import { bytesEqual } from "../codec/hex.js";
@@ -158,8 +158,10 @@ export class FmpLink {
         }
         if (this.txCounter >= 0xffffffffffffffffn)
             throw new Error("FMP nonce exhausted");
-        const counter = this.txCounter++;
         const innerLen = 5 + payload.length;
+        if (innerLen > MAX_TRANSPORT_PLAINTEXT)
+            throw new RangeError("Noise plaintext too large");
+        const counter = this.txCounter++;
         const out = new Uint8Array(FMP_ESTABLISHED_HEADER_LEN + innerLen + FMP_AEAD_TAG_LEN);
         writeFmpEstablishedHeader(out, { flags: 0, receiverIdx: this.remoteSessionIdx, counter }, innerLen);
         writeU32le(out, FMP_ESTABLISHED_HEADER_LEN, Math.floor(performance.now() - this.sessionStartMs) >>> 0);
