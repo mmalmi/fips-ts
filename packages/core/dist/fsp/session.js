@@ -4,7 +4,7 @@
  * pattern. 8-byte epoch payloads at handshake steps 2 and 3 (XK msg1 has no
  * payload).
  */
-import { aeadOpen, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
+import { aeadOpenExtract, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
 import { ReplayWindow } from "../crypto/replay.js";
 import { readU16le, readU32le, writeU16le, writeU32le } from "../codec/binary.js";
 import { bytesEqual, toHex } from "../codec/hex.js";
@@ -193,29 +193,47 @@ export class FspSession {
             throw new Error("FSP not established");
         if (!this.replay.check(est.counter))
             throw new Error("FSP replay/duplicate counter");
-        const plaintext = aeadOpen(this.rx.getKey(), est.counter, est.ciphertext, est.aad);
-        this.replay.accept(est.counter);
-        if (plaintext.length < FSP_INNER_HEADER_LEN)
-            throw new Error("FSP inner packet too short");
-        const timestamp = readU32le(plaintext, 0);
-        const msgType = plaintext[4];
-        onAuthenticated?.({ counter: est.counter, timestamp, bytes: plaintext.length });
-        if (msgType === FSP_MSG_DATA) {
-            if (plaintext.length < FSP_INNER_HEADER_LEN + 4)
-                throw new Error("DataPacket too short");
+        const decoded = aeadOpenExtract(this.rx.getKey(), est.counter, est.ciphertext, est.aad, (plaintext) => {
+            if (plaintext.length < FSP_INNER_HEADER_LEN) {
+                return { error: "FSP inner packet too short" };
+            }
+            const timestamp = readU32le(plaintext, 0);
+            const msgType = plaintext[4];
+            if (msgType === FSP_MSG_DATA) {
+                if (plaintext.length < FSP_INNER_HEADER_LEN + 4) {
+                    return { error: "DataPacket too short", timestamp, bytes: plaintext.length };
+                }
+                return {
+                    timestamp,
+                    bytes: plaintext.length,
+                    result: {
+                        msgType,
+                        data: {
+                            srcPort: readU16le(plaintext, FSP_INNER_HEADER_LEN),
+                            dstPort: readU16le(plaintext, FSP_INNER_HEADER_LEN + 2),
+                            payload: plaintext.slice(FSP_INNER_HEADER_LEN + 4),
+                        },
+                    },
+                };
+            }
+            const payload = plaintext.slice(FSP_INNER_HEADER_LEN);
             return {
-                msgType,
-                data: {
-                    srcPort: readU16le(plaintext, FSP_INNER_HEADER_LEN),
-                    dstPort: readU16le(plaintext, FSP_INNER_HEADER_LEN + 2),
-                    payload: plaintext.slice(FSP_INNER_HEADER_LEN + 4),
-                },
+                timestamp,
+                bytes: plaintext.length,
+                result: msgType === FSP_MSG_ENDPOINT_DATA
+                    ? { msgType, endpointData: payload, payload }
+                    : { msgType, payload },
             };
+        });
+        this.replay.accept(est.counter);
+        if ("error" in decoded) {
+            if (decoded.timestamp !== undefined) {
+                onAuthenticated?.({ counter: est.counter, timestamp: decoded.timestamp, bytes: decoded.bytes });
+            }
+            throw new Error(decoded.error);
         }
-        const payload = plaintext.slice(FSP_INNER_HEADER_LEN);
-        return msgType === FSP_MSG_ENDPOINT_DATA
-            ? { msgType, endpointData: payload, payload }
-            : { msgType, payload };
+        onAuthenticated?.({ counter: est.counter, timestamp: decoded.timestamp, bytes: decoded.bytes });
+        return decoded.result;
     }
     close() {
         this.state = "closed";

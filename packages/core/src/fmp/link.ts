@@ -12,7 +12,7 @@
  *   - enforce replay window on the receive side
  */
 
-import { aeadOpen, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
+import { aeadOpenExtract, aeadSealInto, MAX_TRANSPORT_PLAINTEXT } from "../crypto/aead.js";
 import { ReplayWindow } from "../crypto/replay.js";
 import { readU32le, writeU32le } from "../codec/binary.js";
 import { bytesEqual } from "../codec/hex.js";
@@ -239,16 +239,28 @@ export class FmpLink {
     if (!this.rxReplay.check(est.counter)) {
       throw new Error("FMP replay/duplicate counter");
     }
-    const plaintext = aeadOpen(this.rx.getKey(), est.counter, est.ciphertext, est.aad);
+    const decoded = aeadOpenExtract(
+      this.rx.getKey(),
+      est.counter,
+      est.ciphertext,
+      est.aad,
+      (plaintext) => {
+        if (plaintext.length < 5) return { tooShort: true as const };
+        return {
+          tooShort: false as const,
+          timestamp: readU32le(plaintext, 0),
+          msgType: plaintext[4]!,
+          payload: plaintext.slice(5),
+        };
+      },
+    );
     this.rxReplay.accept(est.counter);
-    if (plaintext.length < 5) throw new Error("FMP inner packet too short");
-    const timestamp = readU32le(plaintext, 0);
-    const msgType = plaintext[4]!;
+    if (decoded.tooShort) throw new Error("FMP inner packet too short");
     this.receiverReports.record({
-      counter: est.counter, timestamp, bytes: packet.length,
+      counter: est.counter, timestamp: decoded.timestamp, bytes: packet.length,
       ceFlag: (est.flags & 0x02) !== 0,
     }, performance.now());
-    return { msgType, payload: plaintext.subarray(5) };
+    return { msgType: decoded.msgType, payload: decoded.payload };
   }
 
   /** Report on this authenticated key/counter epoch; no timer or RR replies. */

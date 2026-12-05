@@ -10,8 +10,11 @@ import {
 } from "@fips/browser";
 import {
   FipsNode,
+  aeadOpen,
+  aeadSeal,
   encodeNpub,
   generateIdentity,
+  getAeadBackend,
   observeAuthenticatedPeer,
   peerIdFromPubkey,
   toHex,
@@ -635,7 +638,41 @@ async function recentPeersStoreRoundTrip(dbName: string): Promise<{
   };
 }
 
+function aeadSmokeCheck(): {
+  backend: string;
+  roundtripOk: boolean;
+  tamperRejected: boolean;
+  msFor500x1200B: number;
+} {
+  const key = Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 3) & 0xff);
+  const aad = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+  const pt = Uint8Array.from({ length: 1200 }, (_, i) => (i * 13 + 5) & 0xff);
+  const backend = getAeadBackend();
+  const ct = aeadSeal(key, 42n, pt, aad);
+  const opened = aeadOpen(key, 42n, ct, aad);
+  const roundtripOk = opened.length === pt.length && opened.every((b, i) => b === pt[i]);
+
+  const bad = ct.slice();
+  bad[bad.length - 1]! ^= 1;
+  let tamperRejected = false;
+  try {
+    aeadOpen(key, 42n, bad, aad);
+  } catch {
+    tamperRejected = true;
+  }
+
+  const t0 = performance.now();
+  for (let i = 0; i < 500; i++) {
+    const sealed = aeadSeal(key, BigInt(i), pt, aad);
+    aeadOpen(key, BigInt(i), sealed, aad);
+  }
+  const msFor500x1200B = performance.now() - t0;
+
+  return { backend, roundtripOk, tamperRejected, msFor500x1200B };
+}
+
 export const harness = {
+  aeadSmokeCheck,
   makeWebRtcPair,
   autoConnectWebRtcReconnect,
   autoConnectWebRtcPeerRestart,

@@ -69,10 +69,13 @@ export {
 export {
   aeadOpen,
   aeadSeal,
+  aeadSealInto,
   deriveSessionKeys,
+  getAeadBackend,
   hkdfDerive,
   noiseNonce,
   ReplayWindow,
+  type AeadBackend,
 } from "./crypto/index.js";
 
 export {
