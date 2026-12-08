@@ -68,4 +68,3 @@ export declare class NoiseHandshake {
     private isSenderForStep;
     private dh;
 }
-//# sourceMappingURL=handshake.d.ts.map

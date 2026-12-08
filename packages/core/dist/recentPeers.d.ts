@@ -26,4 +26,3 @@ export declare function createRecentPeers(localNpub: string, scope: string): Rec
 export declare function parseRecentPeers(value: unknown, expectedLocalNpub: string, expectedScope: string): RecentPeers;
 export declare function observeAuthenticatedPeer(recentPeers: RecentPeers, remoteNpub: string, authenticatedAtMs: number, udpAddr?: string): RecentPeers;
 export declare function pruneRecentPeers(recentPeers: RecentPeers, nowMs: number, ttlMs: number): RecentPeers;
-//# sourceMappingURL=recentPeers.d.ts.map

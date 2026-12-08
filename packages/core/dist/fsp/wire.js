@@ -13,6 +13,7 @@
  *   4 byte timestamp + 1 byte msg_type + 1 byte inner_flags + payload
  */
 import { BinaryReader, readU16le, readU32le, readU64le, writeU16le, writeU32le, writeU64le, } from "../codec/binary.js";
+import { decodeCommonPrefix, encodeCommonPrefix, peekFmpPhase, writeCommonPrefix, } from "../fmp/wire.js";
 export const FSP_VERSION = 0;
 export const FSP_PHASE_ESTABLISHED = 0x0;
 export const FSP_PHASE_MSG1 = 0x1;
@@ -36,34 +37,8 @@ export const FSP_MSG_COORDS_WARMUP = 0x14;
 export const FSP_MSG_ENDPOINT_DATA = 0x15; // App endpoint payload without service ports
 export const FSP_MSG_TRAVERSAL_OFFER = 0x16;
 export const FSP_MSG_TRAVERSAL_ANSWER = 0x17;
-function writeFspPrefix(buf, p) {
-    if (p.version < 0 || p.version > 0xf)
-        throw new RangeError("version 4-bit");
-    if (p.phase < 0 || p.phase > 0xf)
-        throw new RangeError("phase 4-bit");
-    if (!Number.isInteger(p.payloadLen) || p.payloadLen < 0 || p.payloadLen > 0xffff) {
-        throw new RangeError(`u16 out of range: ${p.payloadLen}`);
-    }
-    buf[0] = ((p.version & 0xf) << 4) | (p.phase & 0xf);
-    buf[1] = p.flags & 0xff;
-    writeU16le(buf, 2, p.payloadLen);
-}
-export function encodeFspCommonPrefix(p) {
-    const out = new Uint8Array(4);
-    writeFspPrefix(out, p);
-    return out;
-}
-export function decodeFspCommonPrefix(r) {
-    const versionAndPhase = r.u8();
-    const flags = r.u8();
-    const payloadLen = r.u16le();
-    return {
-        version: (versionAndPhase >>> 4) & 0xf,
-        phase: versionAndPhase & 0xf,
-        flags,
-        payloadLen,
-    };
-}
+export const encodeFspCommonPrefix = encodeCommonPrefix;
+export const decodeFspCommonPrefix = decodeCommonPrefix;
 /** Rust carries adjacent established FSP records directly when this flag is set. */
 export function isDirectFspEstablished(buf) {
     return buf.length >= FSP_ESTABLISHED_HEADER_LEN
@@ -82,7 +57,7 @@ export function encodeFspHandshake(f) {
         throw new Error(`XK msg${f.phase} must be ${expectedLen} bytes, got ${f.noiseMsg.length}`);
     }
     const out = new Uint8Array(4 + expectedLen);
-    writeFspPrefix(out, { version: FSP_VERSION, phase: f.phase, flags: 0, payloadLen: expectedLen });
+    writeCommonPrefix(out, { version: FSP_VERSION, phase: f.phase, flags: 0, payloadLen: expectedLen });
     out.set(f.noiseMsg, 4);
     return out;
 }
@@ -105,7 +80,7 @@ export function decodeFspHandshake(buf) {
 }
 export function encodeFspEstablishedHeader(h, payloadLen) {
     const out = new Uint8Array(FSP_ESTABLISHED_HEADER_LEN);
-    writeFspPrefix(out, {
+    writeCommonPrefix(out, {
         version: FSP_VERSION,
         phase: FSP_PHASE_ESTABLISHED,
         flags: h.flags,
@@ -122,7 +97,7 @@ export function allocateFspEstablishedFrame(h, payloadLen, coords) {
         throw new Error("too many coordinate entries");
     const payloadOffset = FSP_ESTABLISHED_HEADER_LEN + (hasCoords ? 4 + (srcCount + destCount) * 16 : 0);
     const frame = new Uint8Array(payloadOffset + payloadLen + FSP_AEAD_TAG_LEN);
-    writeFspPrefix(frame, { version: FSP_VERSION, phase: FSP_PHASE_ESTABLISHED, flags: h.flags, payloadLen });
+    writeCommonPrefix(frame, { version: FSP_VERSION, phase: FSP_PHASE_ESTABLISHED, flags: h.flags, payloadLen });
     writeU64le(frame, 4, h.counter);
     if (hasCoords) {
         const off = writeOptionalCoords(frame, FSP_ESTABLISHED_HEADER_LEN, coords?.srcCoords);
@@ -226,7 +201,7 @@ export function decodeDataPacket(buf) {
 export function peekFspPhase(buf) {
     if (buf.length < 1)
         throw new Error("empty FSP packet");
-    return buf[0] & 0xf;
+    return peekFmpPhase(buf);
 }
 function writeOptionalCoords(out, offset, coords) {
     const count = coords?.length ?? 0;
@@ -258,4 +233,3 @@ function decodeOptionalCoords(buf, offset, copy) {
     }
     return { coords, bytesRead: len };
 }
-//# sourceMappingURL=wire.js.map

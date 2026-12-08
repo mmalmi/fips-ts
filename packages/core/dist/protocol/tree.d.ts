@@ -23,4 +23,3 @@ export declare function decodeTreeAnnounce(buf: Uint8Array): TreeAnnounce;
 export declare function decodeTreeAnnouncePayload(payload: Uint8Array): TreeAnnounce;
 export declare function verifyTreeAnnounce(announce: TreeAnnounce, peerPubkey: Uint8Array): boolean;
 export declare function validateTreeAnnounceSemantics(announce: TreeAnnounce): void;
-//# sourceMappingURL=tree.d.ts.map

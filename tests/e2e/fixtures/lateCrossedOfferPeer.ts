@@ -47,7 +47,7 @@ export async function startLateCrossedOfferPeer(seedUrl: string, relayUrl: strin
     constructor(config?: RTCConfiguration) { super(config); pcs.push(this); }
   }
   const rtc = new WebRtcTransport({
-    relays: [relayUrl], advertiseOnNostr: true, acceptConnections: true,
+    relays: [relayUrl], advertiseOnNostr: true, acceptConnections: true, stunServers: [],
     rtcPeerConnection: ObservedPeerConnection,
   });
   const websocket = new WebSocketTransport({ seedUrls: [seedUrl] });

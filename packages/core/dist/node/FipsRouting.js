@@ -1,6 +1,4 @@
-import { sha256 } from "@noble/hashes/sha256";
 import { bytesEqual } from "../codec/hex.js";
-import { signSchnorr, verifySchnorr } from "../identity/index.js";
 import { nodeAddrToHex } from "../nodeaddr/index.js";
 import { encodeSessionDatagramPayload, LinkMessageType, parseSessionDatagramPayload, SESSION_DATAGRAM_HEADER_SIZE, } from "../protocol/link.js";
 import { decodeSessionAck, decodeSessionSetup } from "../protocol/session.js";
@@ -8,27 +6,20 @@ import { decodeLinkExtension, encodeExtensionCapabilities, FMP_EXTENSION_CLIENT_
 import { FSP_FLAG_CP, parseFspEstablished } from "../fsp/wire.js";
 import { FMP_AEAD_TAG_LEN, FMP_ESTABLISHED_HEADER_LEN } from "../fmp/wire.js";
 import { decodeTreeAnnouncePayload, encodeTreeAnnounce, verifyTreeAnnounce } from "../protocol/tree.js";
-import { decodeLookupRequest, decodeLookupResponse, encodeLookupRequestPayload, encodeLookupResponsePayload, lookupResponseProofBytes, } from "../protocol/discovery.js";
-import { noopLogger } from "../transport/types.js";
+import { noopLogger, putBounded, } from "../transport/types.js";
 import { BloomRouting } from "./BloomRouting.js";
+import { FipsLookup } from "./FipsLookup.js";
 import { LearnedRouteTable } from "./LearnedRouteTable.js";
-import { LookupBackoff, LookupForwardDeferrals, LookupForwardLimiter } from "./LookupLimits.js";
 import { OriginLookupRegistry } from "./OriginLookupRegistry.js";
 import { peerNodeAddr, peerNodeKey } from "./PeerState.js";
-import { filterLookupPeersByBloom, frameCapacity, isKnownUnhandledLinkMessage, lookupReverseKey, nextClientRoleMessage, resolveTransportIdentity, selectCarrier, } from "./routingHelpers.js";
+import { frameCapacity, isKnownUnhandledLinkMessage, nextClientRoleMessage, RESOLVED_VOID, resolveTransportIdentity, selectCarrier, } from "./routingHelpers.js";
 import { TreeState } from "./TreeState.js";
 const MAX_PENDING_ROUTE_RESOLUTIONS = 64;
 const MAX_COORD_CACHE_ENTRIES = 4_096;
-const LOOKUP_REVERSE_PATH_TTL_MS = 30_000;
-const MAX_LOOKUP_REVERSE_PATHS = 256;
-const LOOKUP_ORIGIN_TIMEOUT_MS = 5_000;
-const LOOKUP_ORIGIN_TTL = 64;
 const MAX_PENDING_ORIGIN_LOOKUPS = 64;
-// Coalesce rapid TreeAnnounce storms into 50 ms waves after an initial 2-burst.
 const TREE_ANNOUNCE_DEBOUNCE_MS = 50;
 const REPLY_LEARNED_ROUTE_TTL_SECONDS = 300;
 const MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION = 4;
-const MAX_REPLY_LEARNED_LOOKUP_PEERS = 16;
 const FSP_DEFAULT_PATH_MTU = 1_200;
 // SessionDatagram already includes the message type; FMP adds its timestamp,
 // established header and authentication tag around the forwarding envelope.
@@ -42,10 +33,9 @@ export class FipsRouting {
     originLookups = new OriginLookupRegistry(MAX_PENDING_ORIGIN_LOOKUPS);
     learnedRoutes = new LearnedRouteTable();
     coordCache = new Map();
-    lookupBackoff = new LookupBackoff();
-    lookupForwardLimiter = new LookupForwardLimiter();
-    deferredLookupForwards = new LookupForwardDeferrals();
+    treeHopCache = new Map();
     bloomRouting;
+    lookup;
     localNodeAddrHex;
     debugEnabled;
     cachedTreeAnnounce;
@@ -55,6 +45,7 @@ export class FipsRouting {
     treeBurstUsed = false;
     treeAnnounceSentSeq = new WeakMap();
     clientSequence = 0n;
+    pendingForwardRaw;
     constructor(cfg) {
         this.cfg = cfg;
         this.localNodeAddrHex = nodeAddrToHex(cfg.identity.nodeAddr);
@@ -64,6 +55,20 @@ export class FipsRouting {
             identity: cfg.identity, forwarding: cfg.forwarding, strictClient: cfg.strictClient,
             logger: cfg.logger, getPeers: cfg.getPeers, sendLinkMessage: cfg.sendLinkMessage,
             emitError: cfg.emitError, isTreePeer: (nodeAddr, nodeHex) => this.treeState.isTreePeer(nodeAddr, nodeHex),
+        });
+        this.lookup = new FipsLookup({
+            identity: cfg.identity, forwarding: cfg.forwarding, routingMode: cfg.routingMode,
+            defaultRoute: cfg.defaultRoute, transports: cfg.transports, logger: cfg.logger,
+            randomBytes: cfg.randomBytes, originLookups: this.originLookups,
+            lookupReversePaths: this.lookupReversePaths, assertNodeAllowed: cfg.assertNodeAllowed,
+            getCoords: () => this.coords, getPeers: cfg.getPeers,
+            getPeerByPubkey: cfg.getPeerByPubkey, getPeerByNodeAddr: cfg.getPeerByNodeAddr,
+            isTreePeer: (nodeAddr, nodeHex) => this.treeState.isTreePeer(nodeAddr, nodeHex),
+            nextHopFor: (destHex, excluded, minMtu) => this.nextHopFor(destHex, excluded, minMtu),
+            cacheCoordinates: (nodeAddr, coords) => this.cacheCoordinates(nodeAddr, coords),
+            learnReverseRoute: (destHex, hop, mtu, nowMs) => this.learnReverseRoute(destHex, hop, mtu, nowMs),
+            resolveRoute: (destAddr, destHex) => this.resolveRoute(destAddr, destHex),
+            sendLinkMessage: cfg.sendLinkMessage, emitError: cfg.emitError, isStarted: cfg.isStarted,
         });
     }
     get coords() {
@@ -80,16 +85,18 @@ export class FipsRouting {
     hasUsableRoute(nodeAddrHex) {
         return this.nextHopFor(nodeAddrHex) !== undefined;
     }
+    /** Synchronous next-hop lookup for steady-state outbound fast paths. */
+    peekNextHop(nodeAddrHex) {
+        return this.nextHopFor(nodeAddrHex);
+    }
     stop() {
         for (const pending of this.pendingRouteResolutions.values())
             pending.abort.abort();
-        this.originLookups.stop();
-        this.deferredLookupForwards.clear();
-        this.lookupBackoff.resetAll();
         this.pendingRouteResolutions.clear();
-        this.lookupReversePaths.clear();
+        this.lookup.stop();
         this.learnedRoutes.clear();
         this.coordCache.clear();
+        this.treeHopCache.clear();
         this.treeState.reset();
         this.cachedTreeAnnounce = this.pendingTreeBroadcast = undefined;
         if (this.treeBroadcastTimer)
@@ -100,8 +107,7 @@ export class FipsRouting {
         this.treeAnnounceSentSeq = new WeakMap();
         this.bloomRouting.stop();
         for (const peer of this.cfg.getPeers()) {
-            peer.clientSupported = peer.clientOnly = undefined;
-            peer.routingRoleSequence = undefined;
+            peer.clientSupported = peer.clientOnly = peer.routingRoleSequence = undefined;
             peer.extensionNamespace = peer.extensionCapabilities = undefined;
             peer.extensionRequestSent = peer.legacySupportProbes = undefined;
         }
@@ -109,31 +115,33 @@ export class FipsRouting {
     removePeer(peerNodeAddr) {
         const wasTreePeer = this.treeState.isTreePeer(peerNodeAddr);
         const parentChanged = this.treeState.removePeer(peerNodeAddr);
-        if (parentChanged)
+        if (parentChanged) {
             this.resetLookupBackoff();
-        if (parentChanged)
             void this.broadcastTreeAnnounce();
+        }
         if (parentChanged || wasTreePeer)
             void this.bloomRouting.sendAll();
     }
-    async handleLinkMessage(peer, msgType, payload) {
-        switch (msgType) {
-            case LinkMessageType.SessionDatagram: return this.handleSessionDatagram(peer, payload);
-            case LinkMessageType.Extension: return this.handleExtensionMessage(peer, payload);
-            case LinkMessageType.ClientSupport:
-            case LinkMessageType.ClientOnly: return this.handleLegacyClientMessage(peer, msgType, payload);
-            case 0x54: return;
-            case LinkMessageType.TreeAnnounce: return this.handleTreeAnnounce(peer, payload);
-            case LinkMessageType.FilterAnnounce: return this.bloomRouting.handle(peer, payload);
-            case LinkMessageType.LookupRequest: return this.handleIncomingLookupRequest(peer, payload);
-            case LinkMessageType.LookupResponse:
-                if (!(await this.handleOriginLookupResponse(peer, payload)) && this.cfg.forwarding) {
-                    await this.forwardLookupResponse(peer, payload);
-                }
-                return;
-            default:
-                if (!isKnownUnhandledLinkMessage(msgType))
-                    this.cfg.logger.warn("unsupported FMP link message", msgType);
+    handleLinkMessage(peer, msgType, payload) {
+        try {
+            switch (msgType) {
+                case LinkMessageType.SessionDatagram: return this.handleSessionDatagram(peer, payload);
+                case LinkMessageType.Extension: return this.handleExtensionMessage(peer, payload);
+                case LinkMessageType.ClientSupport:
+                case LinkMessageType.ClientOnly: return this.handleLegacyClientMessage(peer, msgType, payload);
+                case 0x54: return RESOLVED_VOID;
+                case LinkMessageType.TreeAnnounce: return this.handleTreeAnnounce(peer, payload);
+                case LinkMessageType.FilterAnnounce: return this.bloomRouting.handle(peer, payload);
+                case LinkMessageType.LookupRequest: return this.lookup.handleIncomingRequest(peer, payload);
+                case LinkMessageType.LookupResponse: return this.lookup.handleResponse(peer, payload);
+                default:
+                    if (!isKnownUnhandledLinkMessage(msgType))
+                        this.cfg.logger.warn("unsupported FMP link message", msgType);
+                    return RESOLVED_VOID;
+            }
+        }
+        catch (error) {
+            return Promise.reject(error);
         }
     }
     async handleLegacyClientMessage(peer, msgType, payload) {
@@ -152,15 +160,6 @@ export class FipsRouting {
             return;
         const sequence = new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getBigUint64(0, true);
         await this.handleClientRole(peer, sequence);
-    }
-    async handleIncomingLookupRequest(peer, payload) {
-        const request = decodeLookupRequest(payload);
-        this.cfg.assertNodeAllowed?.(request.origin);
-        this.cfg.assertNodeAllowed?.(request.target);
-        // The origin field is unsigned; identify our looped requests by ID and target.
-        if (this.originLookups.findRequest(request.requestId)?.targetHex === nodeAddrToHex(request.target))
-            return;
-        await this.handleLookupRequest(peer, request);
     }
     async handleExtensionMessage(peer, payload) {
         const message = decodeLinkExtension(payload);
@@ -183,41 +182,57 @@ export class FipsRouting {
         if (this.cfg.strictClient && peer.clientSupported && !hadSupport)
             await this.sendTreeAnnounce(peer);
     }
-    async handleSessionDatagram(peer, payload) {
+    handleSessionDatagram(peer, payload) {
         const datagram = parseSessionDatagramPayload(payload);
         this.cfg.assertNodeAllowed?.(datagram.srcAddr);
         this.cfg.assertNodeAllowed?.(datagram.destAddr);
+        const fsp = datagram.payload;
+        const phase = fsp.length > 0 ? fsp[0] & 0x0f : -1;
+        const hasCoordsFlag = phase === 0 && fsp.length >= 2 && (fsp[1] & FSP_FLAG_CP) !== 0;
         if (bytesEqual(datagram.destAddr, this.cfg.identity.nodeAddr)) {
-            const phase = datagram.payload.length > 0 ? datagram.payload[0] & 0x0f : -1;
             if (this.debugEnabled) {
-                this.cfg.logger.debug("session datagram delivered locally", nodeAddrToHex(datagram.srcAddr), "phase", phase, "bytes", datagram.payload.length);
+                this.cfg.logger.debug("session datagram delivered locally", nodeAddrToHex(datagram.srcAddr), "phase", phase, "bytes", fsp.length);
             }
-            // SessionSetup (phase 1) is unauthenticated: only seed missing srcCoords
-            // so a spoofed setup cannot overwrite known coordinates, and never cache
-            // untrusted destCoords for our own identity.
-            if (phase === 1) {
-                this.cacheSessionCoordinates(datagram, { localOnly: true, preserveExisting: true });
+            if (phase === 0 && !hasCoordsFlag) {
+                const delivered = this.cfg.handleLocalSession(peer, datagram.srcAddr, fsp);
+                return delivered instanceof Promise ? delivered.then(() => undefined) : RESOLVED_VOID;
             }
-            const authenticated = await this.cfg.handleLocalSession(peer, datagram.srcAddr, datagram.payload);
-            if (authenticated !== false && (phase === 0 || phase === 2)) {
-                this.cacheSessionCoordinates(datagram, { localOnly: true });
-            }
-            return;
+            return this.deliverLocalWithCoords(peer, datagram, phase, hasCoordsFlag);
         }
         if (datagram.ttl <= 1) {
             this.cfg.logger.warn("dropping SessionDatagram; ttl exhausted");
-            return;
+            return RESOLVED_VOID;
         }
-        this.cacheSessionCoordinates(datagram);
+        if (phase === 1 || phase === 2 || hasCoordsFlag)
+            this.cacheSessionCoordinates(datagram, false, false);
         if (!this.cfg.forwarding) {
             this.cfg.logger.warn("dropping SessionDatagram; forwarding=false");
-            return;
+            return RESOLVED_VOID;
         }
         if (this.debugEnabled) {
-            this.cfg.logger.debug("session datagram forwarded", nodeAddrToHex(datagram.srcAddr), nodeAddrToHex(datagram.destAddr), "phase", datagram.payload.length > 0 ? datagram.payload[0] & 0x0f : -1, "bytes", datagram.payload.length, "ttl", datagram.ttl);
+            this.cfg.logger.debug("session datagram forwarded", nodeAddrToHex(datagram.srcAddr), nodeAddrToHex(datagram.destAddr), "phase", phase, "bytes", fsp.length, "ttl", datagram.ttl);
         }
         datagram.ttl -= 1;
-        await this.sendSessionDatagram(datagram, peer);
+        // payload came freshly sliced from FmpLink.decryptParsed; update TTL in place for zero-copy forwarding.
+        payload[0] = datagram.ttl & 0xff;
+        this.pendingForwardRaw = { datagram, raw: payload };
+        try {
+            return this.sendSessionDatagram(datagram, peer);
+        }
+        finally {
+            this.pendingForwardRaw = undefined;
+        }
+    }
+    async deliverLocalWithCoords(peer, datagram, phase, hasCoordsFlag) {
+        // SessionSetup (phase 1) is unauthenticated: only seed missing srcCoords
+        // so a spoofed setup cannot overwrite known coordinates, and never cache
+        // untrusted destCoords for our own identity.
+        if (phase === 1)
+            this.cacheSessionCoordinates(datagram, true, true);
+        const authenticated = await this.cfg.handleLocalSession(peer, datagram.srcAddr, datagram.payload);
+        if (authenticated !== false && (phase === 2 || hasCoordsFlag)) {
+            this.cacheSessionCoordinates(datagram, true, false);
+        }
     }
     async sendTreeAnnounce(peer, allowLegacyProbe = false) {
         if (peer.link.state !== "established")
@@ -284,128 +299,53 @@ export class FipsRouting {
         }, 0);
     }
     /** Topology changed (new authenticated peer or tree coordinates): unreachable targets may now resolve. */
-    resetLookupBackoff() { this.lookupBackoff.resetAll(); }
+    resetLookupBackoff() { this.lookup.resetBackoff(); }
     /** An authenticated session proves this node reachable; drop its lookup backoff. */
-    noteSessionEstablished(nodeAddrHex) { this.lookupBackoff.recordSuccess(nodeAddrHex); }
+    noteSessionEstablished(nodeAddrHex) { this.lookup.noteSessionEstablished(nodeAddrHex); }
     /** Reuse the authenticated heartbeat cadence for bounded capability retries. */
     async refreshClientRole() {
         if (this.cfg.strictClient)
             await this.sendTreeAnnounceToAll(true);
     }
-    async replayPendingLookupsFor(peer) {
-        if (peer.link.state !== "established")
-            return;
-        const peerKey = peerNodeKey(peer);
-        if (this.cfg.getPeerByNodeAddr(peerKey) !== peer)
-            return;
-        this.pruneLookupReversePaths(performance.now());
-        const pending = [...this.lookupReversePaths.values()].filter((reverse) => nodeAddrToHex(reverse.request.target) === peerKey
-            && peerNodeKey(reverse.peer) !== peerKey
-            && !reverse.forwardedNextHops.has(peerKey)
-            && frameCapacity(peer) >= reverse.request.minMtu);
-        await Promise.all(pending.map(async (reverse) => {
-            reverse.forwardedNextHops.add(peerKey);
-            try {
-                await this.cfg.sendLinkMessage(peer, LinkMessageType.LookupRequest, encodeLookupRequestPayload(reverse.request));
-                this.cfg.logger.debug("pending lookup replayed to established target", peerKey);
-            }
-            catch (error) {
-                reverse.forwardedNextHops.delete(peerKey);
-                this.cfg.emitError(error, "replay pending LookupRequest");
-            }
-        }));
+    replayPendingLookupsFor(peer) {
+        return this.lookup.replayPendingFor(peer);
     }
-    async ensureFirstContactRoute(target, targetHex, targetPubkey) {
-        const existing = this.originLookups.get(targetHex);
-        if (existing) {
-            await existing.promise;
-            return;
-        }
-        this.assertLookupAllowed(targetHex);
-        const hadLookupPeers = this.originLookupPeers().length > 0;
-        await this.runOriginLookup({ target, targetHex, targetPubkey, minMtu: 0, retryWhenReachable: !hadLookupPeers });
+    ensureFirstContactRoute(target, targetHex, targetPubkey) {
+        return this.lookup.ensureFirstContactRoute(target, targetHex, targetPubkey);
     }
-    /** Post-failure suppression keeps an offline target from triggering a fresh network-wide lookup. */
-    assertLookupAllowed(targetHex, excludedPeer, minMtu = 0) {
-        if (!this.lookupBackoff.isSuppressed(targetHex, performance.now()))
-            return;
-        // A failure that never reached any peer earns one retry once a peer exists.
-        if (this.originLookupPeers(excludedPeer, minMtu).length > 0
-            && this.lookupBackoff.retryDelayedWithRoute(targetHex))
-            return;
-        this.cfg.logger.debug("lookup suppressed by backoff", targetHex, this.lookupBackoff.failureCount(targetHex));
-        throw new Error(`no route to ${targetHex} (lookup backoff)`);
-    }
-    async refreshTransitRoute(target, targetHex, previousHop, minMtu = 0, targetPubkey) {
-        const existing = this.originLookups.get(targetHex);
-        if (existing) {
-            await existing.promise;
-            if (existing.minMtu >= minMtu)
-                return existing.nextHop;
-            return this.refreshTransitRoute(target, targetHex, previousHop, minMtu, targetPubkey);
-        }
-        if (this.originLookupPeers(previousHop, minMtu).length === 0)
-            throw new Error(`no route to ${targetHex}`);
-        this.assertLookupAllowed(targetHex, previousHop, minMtu);
-        return this.runOriginLookup({ target, targetHex, targetPubkey, minMtu, excludedPeer: previousHop });
-    }
-    async runOriginLookup(args) {
-        const pending = this.originLookups.create({
-            targetHex: args.targetHex, targetPubkey: args.targetPubkey, minMtu: args.minMtu,
-            randomBytes: () => this.cfg.randomBytes(8), timeoutMs: LOOKUP_ORIGIN_TIMEOUT_MS,
-        });
-        const request = {
-            target: args.target, origin: this.cfg.identity.nodeAddr,
-            ttl: LOOKUP_ORIGIN_TTL, minMtu: args.minMtu, originCoords: this.coords,
-        };
-        const retrying = this.retryOriginLookup(pending, request, args.excludedPeer);
-        try {
-            await pending.promise;
-            return pending.nextHop;
-        }
-        catch (error) {
-            if (pending.timedOut)
-                this.lookupBackoff.recordFailure(args.targetHex, performance.now(), args.retryWhenReachable);
-            throw error;
-        }
-        finally {
-            await retrying;
-        }
-    }
-    async sendFspToward(remoteNodeAddr, fspFrame, options) {
-        await this.sendSessionDatagram({
+    sendFspToward(remoteNodeAddr, fspFrame, options) {
+        return this.sendSessionDatagram({
             ttl: 64, pathMtu: FSP_DEFAULT_PATH_MTU,
             srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
         }, undefined, options);
     }
-    async sendFspReplyToward(remoteNodeAddr, fspFrame, previousHop) {
+    sendFspReplyToward(remoteNodeAddr, fspFrame, previousHop) {
         const nextHop = (this.cfg.routingMode === "tree" ? this.nextHopFor(nodeAddrToHex(remoteNodeAddr)) : undefined)
             ?? previousHop;
-        await this.sendSessionDatagramVia(nextHop, {
+        return this.sendSessionDatagramVia(nextHop, {
             ttl: 64, pathMtu: FSP_DEFAULT_PATH_MTU,
             srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
         });
     }
-    async sendSessionDatagramVia(peer, datagram) {
+    sendSessionDatagramVia(peer, datagram, rawPayload) {
         if (this.debugEnabled) {
             this.cfg.logger.debug("session datagram routed", nodeAddrToHex(datagram.srcAddr), nodeAddrToHex(datagram.destAddr), "phase", datagram.payload[0] & 0x0f, "bytes", datagram.payload.length, peer.remoteAddr.transport, peer.remoteAddr.addr);
         }
-        await this.cfg.sendLinkMessage(peer, LinkMessageType.SessionDatagram, encodeSessionDatagramPayload(datagram));
+        return this.cfg.sendLinkMessage(peer, LinkMessageType.SessionDatagram, rawPayload ?? encodeSessionDatagramPayload(datagram));
     }
-    learnReverseRoute(destinationNodeHex, nextHop, pathMtu) {
+    learnReverseRoute(destinationNodeHex, nextHop, pathMtu, nowMs = performance.now()) {
         if (this.cfg.routingMode !== "reply_learned" && pathMtu === undefined)
             return;
         if (destinationNodeHex === this.localNodeAddrHex)
             return;
-        this.learnedRoutes.learn(destinationNodeHex, peerNodeKey(nextHop), performance.now(), REPLY_LEARNED_ROUTE_TTL_SECONDS, MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION, pathMtu);
+        this.learnedRoutes.learn(destinationNodeHex, peerNodeKey(nextHop), nowMs, REPLY_LEARNED_ROUTE_TTL_SECONDS, MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION, pathMtu);
     }
     broadcastTreeAnnounce() {
         if (this.pendingTreeBroadcast)
             return this.pendingTreeBroadcast;
         if (this.treeBroadcastTimer)
-            return Promise.resolve();
-        const nowMs = performance.now();
-        const elapsed = nowMs - this.lastTreeBroadcastMs;
+            return RESOLVED_VOID;
+        const elapsed = performance.now() - this.lastTreeBroadcastMs;
         const flush = async () => {
             const started = performance.now();
             this.treeBurstUsed = started - this.lastTreeBroadcastMs < TREE_ANNOUNCE_DEBOUNCE_MS * 2;
@@ -415,9 +355,9 @@ export class FipsRouting {
         };
         if (this.treeBurstUsed && elapsed < TREE_ANNOUNCE_DEBOUNCE_MS) {
             this.treeBroadcastTimer = setTimeout(() => { this.treeBroadcastTimer = undefined; void flush(); }, TREE_ANNOUNCE_DEBOUNCE_MS - elapsed);
-            return Promise.resolve();
+            return RESOLVED_VOID;
         }
-        return (this.pendingTreeBroadcast = Promise.resolve().then(() => {
+        return (this.pendingTreeBroadcast = RESOLVED_VOID.then(() => {
             this.pendingTreeBroadcast = undefined;
             return flush();
         }));
@@ -448,40 +388,30 @@ export class FipsRouting {
         if (this.debugEnabled) {
             this.cfg.logger.debug("tree announce accepted", peerHex, "depth", announce.ancestry.length - 1, "root", nodeAddrToHex(announce.ancestry.at(-1).nodeAddr));
         }
-        if (changed)
+        if (changed) {
             this.resetLookupBackoff();
-        if (changed)
             await this.broadcastTreeAnnounce();
-        const parentChanged = !bytesEqual(prevParent, this.treeState.parentNodeAddr);
-        if (parentChanged || wasClient || wasTreePeer !== isTreePeer)
+        }
+        if (!bytesEqual(prevParent, this.treeState.parentNodeAddr) || wasClient || wasTreePeer !== isTreePeer) {
             await this.bloomRouting.sendAll();
+        }
     }
-    cacheSessionCoordinates(datagram, options = {}) {
-        if (datagram.payload.length < 2)
-            return;
+    cacheSessionCoordinates(datagram, localOnly, preserveExisting) {
         const phase = datagram.payload[0] & 0x0f;
-        if (phase === 0 && (datagram.payload[1] & FSP_FLAG_CP) === 0)
-            return;
         try {
-            if (phase === 1) {
-                const setup = decodeSessionSetup(datagram.payload);
-                this.cacheCoordinates(datagram.srcAddr, setup.srcCoords, options.preserveExisting);
-                if (!options.localOnly)
-                    this.cacheCoordinates(datagram.destAddr, setup.destCoords, options.preserveExisting);
-            }
-            else if (phase === 2) {
-                const ack = decodeSessionAck(datagram.payload);
-                this.cacheCoordinates(datagram.srcAddr, ack.srcCoords, options.preserveExisting);
-                if (!options.localOnly)
-                    this.cacheCoordinates(datagram.destAddr, ack.destCoords, options.preserveExisting);
-            }
-            else if (phase === 0) {
-                const established = parseFspEstablished(datagram.payload, true);
-                this.cacheCoordinates(datagram.srcAddr, established.srcCoords ?? [], options.preserveExisting);
-                if (!options.localOnly) {
-                    this.cacheCoordinates(datagram.destAddr, established.destCoords ?? [], options.preserveExisting);
-                }
-            }
+            const parsed = phase === 1
+                ? decodeSessionSetup(datagram.payload)
+                : phase === 2
+                    ? decodeSessionAck(datagram.payload)
+                    : phase === 0
+                        ? parseFspEstablished(datagram.payload, true)
+                        : undefined;
+            if (!parsed)
+                return;
+            if (parsed.srcCoords)
+                this.cacheCoordinates(datagram.srcAddr, parsed.srcCoords, preserveExisting);
+            if (!localOnly && parsed.destCoords)
+                this.cacheCoordinates(datagram.destAddr, parsed.destCoords, preserveExisting);
         }
         catch (error) {
             this.cfg.logger.warn("invalid FSP session coordinates", error);
@@ -493,331 +423,146 @@ export class FipsRouting {
         const key = nodeAddrToHex(nodeAddr);
         if (preserveExisting && this.coordCache.has(key))
             return;
-        this.coordCache.delete(key);
-        if (this.coordCache.size >= MAX_COORD_CACHE_ENTRIES) {
-            const oldest = this.coordCache.keys().next().value;
-            if (oldest !== undefined)
-                this.coordCache.delete(oldest);
-        }
-        this.coordCache.set(key, coords.map((entry) => new Uint8Array(entry)));
+        putBounded(this.coordCache, key, coords.map((entry) => new Uint8Array(entry)), MAX_COORD_CACHE_ENTRIES);
     }
-    async handleLookupRequest(sourcePeer, request, allowDeferral = true) {
-        const targetHex = nodeAddrToHex(request.target);
-        if (frameCapacity(sourcePeer) < request.minMtu)
-            return;
-        if (bytesEqual(request.target, this.cfg.identity.nodeAddr)) {
-            await this.answerLocalLookup(sourcePeer, request, targetHex);
-            return;
-        }
-        if (!this.cfg.forwarding || request.ttl === 0) {
-            this.cfg.logger.debug("lookup request not forwarded", targetHex, "disabled-or-expired");
-            return;
-        }
-        const reverseKey = lookupReverseKey(request.requestId, request.target);
-        this.pruneLookupReversePaths(performance.now());
-        const existingReverse = this.lookupReversePaths.get(reverseKey);
-        if (existingReverse && peerNodeKey(existingReverse.peer) !== peerNodeKey(sourcePeer))
-            return;
-        if (existingReverse)
-            existingReverse.peer = sourcePeer;
-        const { nextHops, canResolveDirectly } = this.selectLookupForwardTargets(sourcePeer, request, targetHex, existingReverse);
-        if (nextHops.length === 0 && !canResolveDirectly) {
-            this.cfg.logger.debug("lookup request not forwarded", targetHex, "no-next-hop");
-            return;
-        }
-        if (!this.lookupForwardLimiter.admit(peerNodeKey(sourcePeer), targetHex, performance.now())) {
-            if (allowDeferral && !existingReverse)
-                this.deferLookupForward(sourcePeer, request, targetHex);
-            this.cfg.logger.debug("lookup request not forwarded", targetHex, "rate-limited");
-            return;
-        }
-        const reverse = existingReverse ?? this.recordLookupReversePath(reverseKey, sourcePeer, request);
-        if (canResolveDirectly)
-            void this.resolveAndForwardLookup(targetHex, reverseKey, reverse, sourcePeer);
-        if (nextHops.length > 0)
-            await this.sendLookupToNextHops(reverse, reverseKey, nextHops, targetHex);
-    }
-    selectLookupForwardTargets(sourcePeer, request, targetHex, existingReverse) {
-        const directOrLearned = this.nextHopFor(targetHex, sourcePeer, request.minMtu);
-        const fallbackPeers = directOrLearned ? [] : this.lookupFallbackPeers(sourcePeer, request, targetHex);
-        const candidates = directOrLearned ? [directOrLearned] : fallbackPeers;
-        const nextHops = existingReverse
-            ? candidates.filter((nextHop) => !existingReverse.forwardedNextHops.has(peerNodeKey(nextHop)))
-            : candidates;
-        const canResolveDirectly = !directOrLearned && fallbackPeers.length === 0
-            && this.cfg.transports.some((transport) => transport.resolve !== undefined);
-        return { nextHops, canResolveDirectly };
-    }
-    async answerLocalLookup(sourcePeer, request, targetHex) {
-        const targetCoords = this.coords;
-        const proof = signSchnorr(this.cfg.identity, sha256(lookupResponseProofBytes(request.requestId, request.target, targetCoords)));
-        await this.cfg.sendLinkMessage(sourcePeer, LinkMessageType.LookupResponse, encodeLookupResponsePayload({
-            requestId: request.requestId, target: request.target, pathMtu: frameCapacity(sourcePeer), targetCoords, proof,
-        }));
-        this.cfg.logger.debug("lookup request answered locally", targetHex);
-    }
-    recordLookupReversePath(reverseKey, sourcePeer, request) {
-        const reverse = {
-            peer: sourcePeer,
-            expiresAtMs: performance.now() + LOOKUP_REVERSE_PATH_TTL_MS,
-            forwardedNextHops: new Set(),
-            request: { ...request, ttl: request.ttl - 1 },
-        };
-        if (this.lookupReversePaths.size >= MAX_LOOKUP_REVERSE_PATHS) {
-            const oldest = this.lookupReversePaths.keys().next().value;
-            if (oldest !== undefined)
-                this.lookupReversePaths.delete(oldest);
-        }
-        this.lookupReversePaths.set(reverseKey, reverse);
-        return reverse;
-    }
-    async sendLookupToNextHops(reverse, reverseKey, nextHops, targetHex) {
-        for (const nextHop of nextHops)
-            reverse.forwardedNextHops.add(peerNodeKey(nextHop));
-        const encoded = encodeLookupRequestPayload(reverse.request);
-        const results = await Promise.allSettled(nextHops.map((nextHop) => this.cfg.sendLinkMessage(nextHop, LinkMessageType.LookupRequest, encoded)));
-        results.forEach((result, index) => {
-            if (result.status === "rejected" && nextHops[index]) {
-                reverse.forwardedNextHops.delete(peerNodeKey(nextHops[index]));
+    sendSessionDatagram(datagram, previousHop, options) {
+        const rawPayload = this.pendingForwardRaw?.datagram === datagram ? this.pendingForwardRaw.raw : undefined;
+        this.pendingForwardRaw = undefined;
+        try {
+            const destNodeHex = options?.destNodeHex ?? nodeAddrToHex(datagram.destAddr);
+            const nowMs = this.cfg.routingMode === "reply_learned" ? performance.now() : 0;
+            const nextHop = this.nextHopFor(destNodeHex, previousHop, 0, nowMs);
+            if (nextHop && typeof datagram.payload !== "function") {
+                const minMtu = datagram.payload.length + ROUTED_FRAME_OVERHEAD;
+                if (this.pathMtuFor(destNodeHex, nextHop, nowMs) >= minMtu) {
+                    return this.sendSessionDatagramVia(nextHop, datagram, rawPayload);
+                }
             }
-        });
-        if (results.every((result) => result.status === "rejected")) {
-            if (reverse.forwardedNextHops.size === 0)
-                this.lookupReversePaths.delete(reverseKey);
-            throw new Error(`failed to forward lookup request for ${targetHex}`);
-        }
-        this.cfg.logger.debug("lookup request forwarded", targetHex, nextHops.length);
-    }
-    lookupFallbackPeers(sourcePeer, request, targetHex) {
-        const originHex = nodeAddrToHex(request.origin);
-        const isTree = (peer) => this.treeState.isTreePeer(peerNodeAddr(peer), peerNodeKey(peer));
-        const candidates = [...this.cfg.getPeers()].filter((peer) => peer !== sourcePeer
-            && peer.link.state === "established"
-            && (isTree(peer) || this.cfg.routingMode === "reply_learned")
-            && peerNodeKey(peer) !== originHex
-            && frameCapacity(peer) >= request.minMtu);
-        if (request.minMtu > 0) {
-            return candidates.filter((peer) => !peer.clientOnly || peerNodeKey(peer) === targetHex)
-                .slice(0, MAX_REPLY_LEARNED_LOOKUP_PEERS);
-        }
-        const treeScope = this.cfg.routingMode === "reply_learned"
-            ? { isTreePeer: isTree, strictTreeOnly: isTree(sourcePeer) }
-            : undefined;
-        return filterLookupPeersByBloom(candidates, request.target, targetHex, undefined, false, treeScope)
-            .slice(0, MAX_REPLY_LEARNED_LOOKUP_PEERS);
-    }
-    /** Hold one rate-limited request per target until that target's next forwarding slot. */
-    deferLookupForward(sourcePeer, request, targetHex) {
-        const ingressKey = peerNodeKey(sourcePeer);
-        const nowMs = performance.now();
-        const dueMs = this.lookupForwardLimiter.nextSlotMs(ingressKey, targetHex, nowMs);
-        if (dueMs === undefined)
-            return;
-        this.deferredLookupForwards.defer(targetHex, ingressKey, dueMs - nowMs, () => {
-            if (!this.cfg.isStarted() || sourcePeer.link.state !== "established")
-                return;
-            void this.handleLookupRequest(sourcePeer, request, false).catch((error) => {
-                this.cfg.emitError(error, "forward deferred LookupRequest");
+            return this.sendSessionDatagramSlow(datagram, destNodeHex, nextHop, previousHop, nowMs, {
+                ...options, rawPayload,
             });
-        });
-    }
-    async resolveAndForwardLookup(targetHex, reverseKey, reverse, sourcePeer) {
-        try {
-            await this.resolveRoute(reverse.request.target, targetHex);
-        }
-        catch {
-            this.cfg.logger.debug("lookup target transport resolution failed", targetHex);
-            return;
-        }
-        if (this.lookupReversePaths.get(reverseKey) !== reverse)
-            return;
-        const nextHop = this.nextHopFor(targetHex, sourcePeer, reverse.request.minMtu);
-        if (!nextHop)
-            return;
-        const nextHopKey = peerNodeKey(nextHop);
-        if (reverse.forwardedNextHops.has(nextHopKey))
-            return;
-        reverse.forwardedNextHops.add(nextHopKey);
-        try {
-            await this.cfg.sendLinkMessage(nextHop, LinkMessageType.LookupRequest, encodeLookupRequestPayload(reverse.request));
-            this.cfg.logger.debug("lookup request forwarded after transport resolution", targetHex);
         }
         catch (error) {
-            reverse.forwardedNextHops.delete(nextHopKey);
-            this.cfg.emitError(error, "forward resolved LookupRequest");
+            return Promise.reject(error);
         }
     }
-    async forwardLookupResponse(sourcePeer, payload) {
-        const response = decodeLookupResponse(payload);
-        this.cfg.assertNodeAllowed?.(response.target);
-        const reverseKey = lookupReverseKey(response.requestId, response.target);
-        this.pruneLookupReversePaths(performance.now());
-        const reverse = this.lookupReversePaths.get(reverseKey);
-        if (!reverse || reverse.peer === sourcePeer || !reverse.forwardedNextHops.has(peerNodeKey(sourcePeer))) {
-            this.cfg.logger.debug("lookup response not forwarded", nodeAddrToHex(response.target));
+    async sendSessionDatagramSlow(datagram, destNodeHex, initialHop, previousHop, nowMs, options) {
+        let nextHop = initialHop ?? await this.discoverNextHop(datagram.destAddr, destNodeHex, previousHop, options);
+        if (typeof datagram.payload !== "function") {
+            const hop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, datagram.payload.length, previousHop, nowMs);
+            await this.sendSessionDatagramVia(hop, datagram, options?.rawPayload);
             return;
         }
-        if (!bytesEqual(response.targetCoords[0], response.target)) {
-            this.cfg.logger.warn("forwarded lookup response coordinates do not start at target", nodeAddrToHex(response.target));
-            return;
+        for (const payload of datagram.payload(nextHop)) {
+            nextHop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, payload.length, previousHop, nowMs);
+            await this.sendSessionDatagramVia(nextHop, {
+                ttl: datagram.ttl, pathMtu: datagram.pathMtu,
+                srcAddr: datagram.srcAddr, destAddr: datagram.destAddr, payload,
+            });
         }
-        const nextMtu = Math.min(response.pathMtu, frameCapacity(sourcePeer), frameCapacity(reverse.peer));
-        if (nextMtu < reverse.request.minMtu)
-            return;
-        this.cacheCoordinates(response.target, response.targetCoords);
-        this.learnReverseRoute(nodeAddrToHex(response.target), sourcePeer, Math.min(response.pathMtu, frameCapacity(sourcePeer)));
-        this.lookupReversePaths.delete(reverseKey);
-        response.pathMtu = nextMtu;
-        await this.cfg.sendLinkMessage(reverse.peer, LinkMessageType.LookupResponse, encodeLookupResponsePayload(response));
-        this.cfg.logger.debug("lookup response forwarded", nodeAddrToHex(response.target), reverse.peer.remoteAddr.transport, reverse.peer.remoteAddr.addr);
     }
-    async handleOriginLookupResponse(sourcePeer, payload) {
-        const response = decodeLookupResponse(payload);
-        const pending = this.originLookups.findRequest(response.requestId);
-        if (!pending)
-            return false;
-        if (nodeAddrToHex(response.target) !== pending.targetHex)
-            return true;
-        if (Math.min(response.pathMtu, frameCapacity(sourcePeer)) < pending.minMtu)
-            return true;
-        if (pending.targetPubkey) {
-            const proofDigest = sha256(lookupResponseProofBytes(response.requestId, response.target, response.targetCoords));
-            if (!verifySchnorr(response.proof, proofDigest, pending.targetPubkey.subarray(1))) {
-                this.cfg.logger.warn("lookup response proof verification failed", pending.targetHex);
-                return true;
-            }
-        }
-        if (!bytesEqual(response.targetCoords[0], response.target)) {
-            this.cfg.logger.warn("lookup response coordinates do not start at target", pending.targetHex);
-            return true;
-        }
-        this.cacheCoordinates(response.target, response.targetCoords);
-        this.learnReverseRoute(pending.targetHex, sourcePeer, Math.min(response.pathMtu, frameCapacity(sourcePeer)));
-        this.lookupBackoff.recordSuccess(pending.targetHex);
-        this.originLookups.complete(pending, peerNodeKey(sourcePeer));
-        this.cfg.logger.debug("lookup response accepted", pending.targetHex);
-        return true;
-    }
-    originLookupPeers(excludedPeer, minMtu = 0) {
-        const defaultPeer = this.cfg.defaultRoute ? this.cfg.getPeerByPubkey(this.cfg.defaultRoute) : undefined;
-        return [...this.cfg.getPeers()].filter((peer) => {
-            if (peer === excludedPeer || peer.link.state !== "established" || frameCapacity(peer) < minMtu)
-                return false;
-            if (this.cfg.routingMode === "reply_learned")
-                return true;
-            return peer === defaultPeer || this.treeState.isTreePeer(peerNodeAddr(peer), peerNodeKey(peer));
-        });
-    }
-    async retryOriginLookup(pending, request, excludedPeer) {
-        let attempt = 0;
-        await this.originLookups.retry(pending, async () => {
-            const encoded = encodeLookupRequestPayload({ ...request, requestId: pending.requestId });
-            const candidates = this.originLookupPeers(excludedPeer, pending.minMtu);
-            const defaultPeer = this.cfg.defaultRoute ? this.cfg.getPeerByPubkey(this.cfg.defaultRoute) : undefined;
-            const treeScope = this.cfg.routingMode === "reply_learned"
-                ? { isTreePeer: (peer) => this.treeState.isTreePeer(peerNodeAddr(peer), peerNodeKey(peer)), strictTreeOnly: false }
-                : undefined;
-            const filtered = attempt < 2 && pending.minMtu === 0
-                ? filterLookupPeersByBloom(candidates, request.target, pending.targetHex, defaultPeer, true, treeScope)
-                : candidates.filter((peer) => !peer.clientOnly || peerNodeKey(peer) === pending.targetHex);
-            attempt += 1;
-            await Promise.allSettled(filtered.slice(0, MAX_REPLY_LEARNED_LOOKUP_PEERS).map((peer) => this.cfg.sendLinkMessage(peer, LinkMessageType.LookupRequest, encoded)));
-        });
-    }
-    async sendSessionDatagram(datagram, previousHop, options) {
-        const destNodeHex = nodeAddrToHex(datagram.destAddr);
-        let nextHop = this.nextHopFor(destNodeHex, previousHop);
-        if (!nextHop && !previousHop) {
-            if (this.originLookupPeers().length > 0) {
+    async discoverNextHop(destAddr, destNodeHex, previousHop, options) {
+        let nextHop;
+        if (!previousHop) {
+            if (this.lookup.hasOriginPeers()) {
                 try {
-                    await this.refreshTransitRoute(datagram.destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
-                    nextHop = this.nextHopFor(destNodeHex, previousHop);
+                    await this.lookup.refreshTransitRoute(destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
+                    nextHop = this.nextHopFor(destNodeHex);
                 }
                 catch {
                     // Fall through to transport resolution when permitted.
                 }
             }
             if (!nextHop && options?.allowTransportResolve !== false) {
-                await this.resolveRoute(datagram.destAddr, destNodeHex);
-                nextHop = this.nextHopFor(destNodeHex, previousHop);
+                await this.resolveRoute(destAddr, destNodeHex);
+                nextHop = this.nextHopFor(destNodeHex);
             }
         }
-        if (!nextHop && previousHop) {
-            await this.refreshTransitRoute(datagram.destAddr, destNodeHex, previousHop);
+        else {
+            await this.lookup.refreshTransitRoute(destAddr, destNodeHex, previousHop);
             nextHop = this.nextHopFor(destNodeHex, previousHop);
         }
         if (!nextHop)
             throw new Error(`no route to ${destNodeHex}`);
-        const sendFrame = async (payload, existing) => {
-            const minMtu = payload.length + ROUTED_FRAME_OVERHEAD;
-            let hop = nextHop;
-            if (this.pathMtuFor(destNodeHex, hop) < minMtu) {
-                let fallback = this.nextHopFor(destNodeHex, previousHop, minMtu);
-                if (!fallback) {
-                    const resolved = await this.refreshTransitRoute(datagram.destAddr, destNodeHex, previousHop, minMtu);
-                    fallback = selectCarrier(this.cfg.getPeerByNodeAddr(resolved ?? ""), this.cfg.getPeers(), previousHop, minMtu);
-                }
-                if (!fallback)
-                    throw new Error(`no route to ${destNodeHex} with MTU ${minMtu}`);
-                hop = fallback;
-                nextHop = fallback;
-            }
-            await this.sendSessionDatagramVia(hop, existing ?? { ...datagram, payload });
-        };
-        if (typeof datagram.payload === "function") {
-            for (const payload of datagram.payload(nextHop))
-                await sendFrame(payload);
-        }
-        else {
-            await sendFrame(datagram.payload, datagram);
-        }
+        return nextHop;
     }
-    pathMtuFor(destination, peer, nowMs = performance.now()) {
+    async ensureHopMtu(destAddr, destNodeHex, hop, payloadLen, previousHop, nowMs) {
+        const minMtu = payloadLen + ROUTED_FRAME_OVERHEAD;
+        const t = nowMs || performance.now();
+        if (this.pathMtuFor(destNodeHex, hop, t) >= minMtu)
+            return hop;
+        let fallback = this.nextHopFor(destNodeHex, previousHop, minMtu, t);
+        if (!fallback) {
+            const resolved = await this.lookup.refreshTransitRoute(destAddr, destNodeHex, previousHop, minMtu);
+            fallback = selectCarrier(this.cfg.getPeerByNodeAddr(resolved ?? ""), this.cfg.getPeers(), previousHop, minMtu);
+        }
+        if (!fallback)
+            throw new Error(`no route to ${destNodeHex} with MTU ${minMtu}`);
+        return fallback;
+    }
+    pathMtuFor(destination, peer, nowMs) {
         const nextHop = peerNodeKey(peer);
         const capacity = frameCapacity(peer);
-        const verified = destination === nextHop
-            ? capacity
-            : this.learnedRoutes.pathMtu(destination, nextHop, nowMs) ?? FSP_DEFAULT_PATH_MTU;
+        if (destination === nextHop)
+            return capacity;
+        const verified = this.learnedRoutes.hasAny
+            ? this.learnedRoutes.pathMtu(destination, nextHop, nowMs || performance.now()) ?? FSP_DEFAULT_PATH_MTU
+            : FSP_DEFAULT_PATH_MTU;
         return Math.min(capacity, verified);
     }
-    nextHopFor(destNodeHex, excludedPeer, minMtu = 0) {
-        const nowMs = minMtu > 0 || this.cfg.routingMode === "reply_learned" ? performance.now() : 0;
-        const usablePeer = (nodeHex) => {
-            const peer = selectCarrier(this.cfg.getPeerByNodeAddr(nodeHex), this.cfg.getPeers(), excludedPeer, minMtu);
-            return peer && (minMtu === 0 || this.pathMtuFor(destNodeHex, peer, nowMs) >= minMtu) ? peer : undefined;
-        };
-        const direct = usablePeer(destNodeHex);
+    usableCarrier(nodeHex, destNodeHex, excludedPeer, minMtu, nowMs) {
+        const peer = selectCarrier(this.cfg.getPeerByNodeAddr(nodeHex), this.cfg.getPeers(), excludedPeer, minMtu);
+        return peer && (minMtu === 0 || this.pathMtuFor(destNodeHex, peer, nowMs) >= minMtu) ? peer : undefined;
+    }
+    nextHopFor(destNodeHex, excludedPeer, minMtu = 0, nowMs = minMtu > 0 || this.cfg.routingMode === "reply_learned" ? performance.now() : 0) {
+        const direct = this.usableCarrier(destNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
         if (direct)
             return direct;
+        const destCoords = this.coordCache.get(destNodeHex);
+        if (this.cfg.routingMode !== "reply_learned" && destCoords && !excludedPeer && minMtu === 0) {
+            const cached = this.treeHopCache.get(destNodeHex);
+            if (cached && cached.version === this.treeState.version && cached.coords === destCoords) {
+                const peer = this.usableCarrier(cached.nextHop, destNodeHex, undefined, 0, nowMs);
+                if (peer)
+                    return peer;
+            }
+        }
+        return this.selectIndirectNextHop(destNodeHex, destCoords, excludedPeer, minMtu, nowMs);
+    }
+    selectIndirectNextHop(destNodeHex, destCoords, excludedPeer, minMtu, nowMs) {
         let cachedHop;
         let cachedPeer;
+        let rejected = false;
         const canSend = (nodeHex) => {
-            const peer = usablePeer(nodeHex);
-            if (!peer)
+            const peer = this.usableCarrier(nodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
+            if (!peer) {
+                rejected = true;
                 return false;
+            }
             cachedHop = nodeHex;
             cachedPeer = peer;
             return true;
         };
         if (this.cfg.routingMode === "reply_learned") {
             const learnedNodeHex = this.learnedRoutes.selectNextHop(destNodeHex, nowMs, canSend);
-            if (learnedNodeHex)
-                return learnedNodeHex === cachedHop ? cachedPeer : usablePeer(learnedNodeHex);
+            if (learnedNodeHex) {
+                return learnedNodeHex === cachedHop ? cachedPeer : this.usableCarrier(learnedNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
+            }
+            rejected = false;
         }
-        const destCoords = this.coordCache.get(destNodeHex);
         if (destCoords) {
             const treeNodeHex = this.treeState.nextHop(destCoords, canSend);
-            if (treeNodeHex)
-                return treeNodeHex === cachedHop ? cachedPeer : usablePeer(treeNodeHex);
+            if (treeNodeHex) {
+                if (!excludedPeer && minMtu === 0 && !rejected) {
+                    putBounded(this.treeHopCache, destNodeHex, {
+                        version: this.treeState.version, coords: destCoords, nextHop: treeNodeHex,
+                    }, MAX_COORD_CACHE_ENTRIES);
+                }
+                return treeNodeHex === cachedHop ? cachedPeer : this.usableCarrier(treeNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
+            }
         }
         const defaultPeer = this.cfg.defaultRoute ? this.cfg.getPeerByPubkey(this.cfg.defaultRoute) : undefined;
-        return defaultPeer ? usablePeer(peerNodeKey(defaultPeer)) : undefined;
-    }
-    pruneLookupReversePaths(nowMs) {
-        for (const [key, reverse] of this.lookupReversePaths) {
-            if (reverse.expiresAtMs <= nowMs)
-                this.lookupReversePaths.delete(key);
-        }
+        return defaultPeer ? this.usableCarrier(peerNodeKey(defaultPeer), destNodeHex, excludedPeer, minMtu, nowMs) : undefined;
     }
     async resolveRoute(destNodeAddr, destNodeHex) {
         const existing = this.pendingRouteResolutions.get(destNodeHex);
@@ -849,4 +594,3 @@ export class FipsRouting {
         return (await resolveTransportIdentity(this.cfg.transports, nodeAddr, abort, this.cfg.isStarted)).remotePubkey;
     }
 }
-//# sourceMappingURL=FipsRouting.js.map

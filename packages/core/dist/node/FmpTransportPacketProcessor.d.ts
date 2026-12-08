@@ -25,12 +25,14 @@ export declare class FmpTransportPacketProcessor {
     private readonly cfg;
     private readonly reassembler;
     private readonly remoteEpochHistory;
+    private readonly pendingLinkReports;
     private readonly pendingResponders;
     private readonly debugEnabled;
     constructor(cfg: FmpTransportPacketProcessorConfig);
     clear(): void;
     discardPendingResponder(peer: AdjacentPeer): void;
     process(transport: Transport, received: ReceivedTransportPacket): void;
+    private handleDirectFsp;
     private handleMsg1;
     private reconcileAuthenticatedMsg1;
     private rebindPeerIdentity;
@@ -58,4 +60,3 @@ export declare class FmpTransportPacketProcessor {
     private stageResponderReplacement;
 }
 export {};
-//# sourceMappingURL=FmpTransportPacketProcessor.d.ts.map

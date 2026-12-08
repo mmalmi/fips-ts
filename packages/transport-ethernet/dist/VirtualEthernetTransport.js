@@ -1,4 +1,4 @@
-import { bytesEqual, compressedPubkeyFromXOnly, noopLogger, toHex, } from "@fips/core";
+import { AsyncEventStream, bytesEqual, compressedPubkeyFromXOnly, emptyAsyncIterable, noopLogger, putBounded, toHex, } from "@fips/core";
 export const FIPS_ETHERTYPE = 0x2121;
 export const ETHERNET_HEADER_LENGTH = 14;
 export const FIPS_ETHERNET_DATA_HEADER_LENGTH = 3;
@@ -59,7 +59,7 @@ export class VirtualEthernetTransport {
             return;
         this.ctx = ctx;
         this.logger = ctx.logger ?? noopLogger;
-        this.discoveryStream = new AsyncEventStream();
+        this.discoveryStream = new AsyncEventStream(MAX_QUEUED_DISCOVERIES);
         try {
             this.unsubscribe = this.port.onFrame((frame) => this.receiveFrame(frame));
             if (this.announce) {
@@ -117,10 +117,7 @@ export class VirtualEthernetTransport {
         }
         const destination = parsePeerMac(addr.addr);
         const frame = new Uint8Array(ETHERNET_HEADER_LENGTH + FIPS_ETHERNET_DATA_HEADER_LENGTH + packet.length);
-        frame.set(destination, 0);
-        frame.set(this.localMac, 6);
-        frame[12] = FIPS_ETHERTYPE >>> 8;
-        frame[13] = FIPS_ETHERTYPE & 0xff;
+        writeEthernetHeader(frame, destination, this.localMac);
         frame[ETHERNET_HEADER_LENGTH] = FRAME_TYPE_DATA;
         frame[ETHERNET_HEADER_LENGTH + 1] = packet.length & 0xff;
         frame[ETHERNET_HEADER_LENGTH + 2] = packet.length >>> 8;
@@ -217,8 +214,8 @@ export class VirtualEthernetTransport {
         const mac = formatMac(source);
         const pubkeyHex = toHex(publicKey);
         const key = toHex(publicKey.subarray(1));
-        putBounded(this.macByPubkey, key, mac);
-        putBounded(this.pubkeyByMac, mac, pubkeyHex);
+        putBounded(this.macByPubkey, key, mac, MAX_LEARNED_MAC_ENTRIES);
+        putBounded(this.pubkeyByMac, mac, pubkeyHex, MAX_LEARNED_MAC_ENTRIES);
         this.discoveryStream?.push({
             remoteAddr: { transport: this.type, addr: mac },
             publicKey,
@@ -231,15 +228,17 @@ export class VirtualEthernetTransport {
         const scopeBytes = this.discoveryScope
             ? textEncoder.encode(this.discoveryScope).subarray(0, 0xff)
             : undefined;
-        const payload = new Uint8Array(BASE_BEACON_LENGTH + (scopeBytes && scopeBytes.length > 0 ? 1 + scopeBytes.length : 0));
-        payload[0] = FRAME_TYPE_BEACON;
-        payload[1] = DISCOVERY_VERSION;
-        payload.set(this.ctx.localIdentity.xOnlyPubkey, 2);
-        if (scopeBytes && scopeBytes.length > 0) {
-            payload[BASE_BEACON_LENGTH] = scopeBytes.length;
-            payload.set(scopeBytes, BASE_BEACON_LENGTH + 1);
+        const scopeLen = scopeBytes?.length ?? 0;
+        const frame = new Uint8Array(ETHERNET_HEADER_LENGTH + BASE_BEACON_LENGTH + (scopeLen > 0 ? 1 + scopeLen : 0));
+        writeEthernetHeader(frame, BROADCAST_BYTES, this.localMac);
+        frame[ETHERNET_HEADER_LENGTH] = FRAME_TYPE_BEACON;
+        frame[ETHERNET_HEADER_LENGTH + 1] = DISCOVERY_VERSION;
+        frame.set(this.ctx.localIdentity.xOnlyPubkey, ETHERNET_HEADER_LENGTH + 2);
+        if (scopeLen > 0) {
+            frame[ETHERNET_HEADER_LENGTH + BASE_BEACON_LENGTH] = scopeLen;
+            frame.set(scopeBytes, ETHERNET_HEADER_LENGTH + BASE_BEACON_LENGTH + 1);
         }
-        await this.port.sendFrame(buildEthernetFrame(BROADCAST_BYTES, this.localMac, payload));
+        await this.port.sendFrame(frame);
     }
     requireStarted() {
         if (!this.ctx)
@@ -254,14 +253,11 @@ function parsePeerMac(address) {
         throw new Error("destination MAC must be unicast");
     return mac;
 }
-function buildEthernetFrame(destination, source, payload) {
-    const frame = new Uint8Array(ETHERNET_HEADER_LENGTH + payload.length);
+function writeEthernetHeader(frame, destination, source) {
     frame.set(destination, 0);
     frame.set(source, 6);
     frame[12] = FIPS_ETHERTYPE >>> 8;
     frame[13] = FIPS_ETHERTYPE & 0xff;
-    frame.set(payload, ETHERNET_HEADER_LENGTH);
-    return frame;
 }
 export function parseMac(value) {
     if (value instanceof Uint8Array) {
@@ -296,57 +292,3 @@ function integerInRange(value, min, max, name) {
     }
     return value;
 }
-function putBounded(map, key, value) {
-    map.delete(key);
-    if (map.size >= MAX_LEARNED_MAC_ENTRIES) {
-        const oldest = map.keys().next().value;
-        if (oldest !== undefined)
-            map.delete(oldest);
-    }
-    map.set(key, value);
-}
-class AsyncEventStream {
-    values = [];
-    waiters = [];
-    closed = false;
-    push(value) {
-        if (this.closed)
-            return;
-        const waiter = this.waiters.shift();
-        if (waiter) {
-            waiter({ done: false, value });
-        }
-        else {
-            if (this.values.length >= MAX_QUEUED_DISCOVERIES)
-                this.values.shift();
-            this.values.push(value);
-        }
-    }
-    close() {
-        if (this.closed)
-            return;
-        this.closed = true;
-        this.values.length = 0;
-        for (const waiter of this.waiters.splice(0)) {
-            waiter({ done: true, value: undefined });
-        }
-    }
-    [Symbol.asyncIterator]() {
-        return {
-            next: () => {
-                const value = this.values.shift();
-                if (value !== undefined)
-                    return Promise.resolve({ done: false, value });
-                if (this.closed)
-                    return Promise.resolve({ done: true, value: undefined });
-                return new Promise((resolve) => {
-                    this.waiters.push(resolve);
-                });
-            },
-        };
-    }
-}
-async function* emptyAsyncIterable() {
-    return;
-}
-//# sourceMappingURL=VirtualEthernetTransport.js.map

@@ -20,4 +20,3 @@ export class FmpReceiverReports extends ReceiverReports {
         return body;
     }
 }
-//# sourceMappingURL=receiverReports.js.map

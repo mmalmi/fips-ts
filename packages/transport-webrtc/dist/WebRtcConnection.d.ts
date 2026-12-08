@@ -1,4 +1,4 @@
-import type { Logger, TransportAddress } from "@fips/core";
+import { type Logger, type TransportAddress } from "@fips/core";
 export interface WebRtcConnectionConfig {
     remotePubkeyHex: string;
     remoteAddr: TransportAddress;
@@ -38,4 +38,3 @@ export declare class WebRtcConnection {
     send(data: Uint8Array): void;
     close(): void;
 }
-//# sourceMappingURL=WebRtcConnection.d.ts.map

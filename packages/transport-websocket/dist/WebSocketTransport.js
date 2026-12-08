@@ -1,4 +1,4 @@
-import { FMP_ESTABLISHED_HEADER_LEN, FMP_MSG1_TOTAL_LEN, FMP_MSG2_TOTAL_LEN, FSP_ESTABLISHED_HEADER_LEN, FSP_FLAG_CP, FSP_FLAG_U, NOISE_IK_MSG1_LEN, NOISE_IK_MSG2_LEN, isDirectFspEstablished, isDirectFspTransportFragment, noopLogger, peekFmpPhase, toHex, } from "@fips/core";
+import { AsyncEventStream, DIRECT_FSP_TRANSPORT_FRAGMENT_HEADER_LEN, DIRECT_FSP_TRANSPORT_MAX_FRAGMENTS, DIRECT_FSP_TRANSPORT_MAX_REASSEMBLED_LEN, FMP_ESTABLISHED_HEADER_LEN, FMP_MSG1_TOTAL_LEN, FMP_MSG2_TOTAL_LEN, NOISE_IK_MSG1_LEN, NOISE_IK_MSG2_LEN, emptyAsyncIterable, isDirectFspEstablished, isDirectFspTransportFragment, noopLogger, parseFspEstablished, peekFmpPhase, toHex, } from "@fips/core";
 export const LOCAL_KEY_HINT_VERSION = 1;
 export const LOCAL_KEY_HINT_REQUEST_BYTES = 9;
 export const LOCAL_KEY_HINT_RESPONSE_BYTES = 41;
@@ -481,7 +481,7 @@ function validateFipsRecord(wire, maxBytes) {
         throw new Error(`WebSocket FIPS record exceeds ${maxBytes} bytes`);
     }
     if (isDirectFspEstablished(wire)) {
-        validateDirectFspEstablished(wire);
+        parseFspEstablished(wire, false);
         return;
     }
     if (isDirectFspTransportFragment(wire)) {
@@ -512,44 +512,21 @@ function validateFipsRecord(wire, maxBytes) {
         throw new Error(`unknown FIPS physical record phase ${phase}`);
     }
 }
-function validateDirectFspEstablished(wire) {
-    if (wire.length < FSP_ESTABLISHED_HEADER_LEN + AEAD_TAG_LEN) {
-        throw new Error("FSP Established too short");
-    }
-    const flags = wire[1];
-    if ((flags & FSP_FLAG_U) !== 0) {
-        throw new Error("plaintext FSP error frames are not supported here");
-    }
-    const payloadLen = wire[2] | (wire[3] << 8);
-    let off = FSP_ESTABLISHED_HEADER_LEN;
-    if ((flags & FSP_FLAG_CP) !== 0) {
-        for (let i = 0; i < 2; i++) {
-            if (off + 2 > wire.length)
-                throw new Error("FSP coordinate field too short");
-            const count = wire[off] | (wire[off + 1] << 8);
-            off += 2 + count * 16;
-            if (off > wire.length)
-                throw new Error("FSP coordinate entries truncated");
-        }
-    }
-    if (wire.length - off !== payloadLen + AEAD_TAG_LEN) {
-        throw new Error("FSP payload_len mismatch");
-    }
-}
 function validateDirectFspFragment(wire) {
-    if (wire.length <= 20)
+    if (wire.length <= DIRECT_FSP_TRANSPORT_FRAGMENT_HEADER_LEN) {
         throw new Error("direct-FSP fragment has no payload");
+    }
     const view = new DataView(wire.buffer, wire.byteOffset, wire.byteLength);
     const totalLength = view.getUint32(12, true);
     const fragmentIndex = view.getUint16(16, true);
     const fragmentCount = view.getUint16(18, true);
     if (totalLength === 0
-        || totalLength > 72 * 1024
+        || totalLength > DIRECT_FSP_TRANSPORT_MAX_REASSEMBLED_LEN
         || fragmentCount <= 1
-        || fragmentCount > 128
+        || fragmentCount > DIRECT_FSP_TRANSPORT_MAX_FRAGMENTS
         || fragmentCount > totalLength
         || fragmentIndex >= fragmentCount
-        || wire.length - 20 > totalLength) {
+        || wire.length - DIRECT_FSP_TRANSPORT_FRAGMENT_HEADER_LEN > totalLength) {
         throw new Error("invalid direct-FSP fragment header");
     }
 }
@@ -618,53 +595,3 @@ function positiveInteger(value, name) {
 function asError(error) {
     return error instanceof Error ? error : new Error(String(error));
 }
-class AsyncEventStream {
-    maxValues;
-    values = [];
-    waiters = [];
-    closed = false;
-    constructor(maxValues) {
-        this.maxValues = maxValues;
-    }
-    push(value) {
-        if (this.closed)
-            return;
-        const waiter = this.waiters.shift();
-        if (waiter) {
-            waiter({ done: false, value });
-        }
-        else {
-            if (this.values.length >= this.maxValues) {
-                this.values.shift();
-            }
-            this.values.push(value);
-        }
-    }
-    close() {
-        if (this.closed)
-            return;
-        this.closed = true;
-        this.values.length = 0;
-        for (const waiter of this.waiters.splice(0)) {
-            waiter({ done: true, value: undefined });
-        }
-    }
-    [Symbol.asyncIterator]() {
-        return {
-            next: () => {
-                const value = this.values.shift();
-                if (value !== undefined)
-                    return Promise.resolve({ done: false, value });
-                if (this.closed)
-                    return Promise.resolve({ done: true, value: undefined });
-                return new Promise((resolve) => {
-                    this.waiters.push(resolve);
-                });
-            },
-        };
-    }
-}
-async function* emptyAsyncIterable() {
-    return;
-}
-//# sourceMappingURL=WebSocketTransport.js.map

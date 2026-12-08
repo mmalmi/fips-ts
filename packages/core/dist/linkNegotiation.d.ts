@@ -12,4 +12,3 @@ export interface LinkNegotiationMessage<T = unknown> {
 }
 export declare function encodeLinkNegotiationMessage(message: LinkNegotiationMessage): Uint8Array;
 export declare function decodeLinkNegotiationMessage(payload: Uint8Array): LinkNegotiationMessage;
-//# sourceMappingURL=linkNegotiation.d.ts.map

@@ -1,10 +1,10 @@
-import { fromHex, deriveNodeAddr, nodeAddrToHex, toHex, noopLogger, } from "@fips/core";
+import { addBounded, AsyncEventStream, deriveNodeAddr, emptyAsyncIterable, fromHex, nodeAddrToHex, noopLogger, toHex, } from "@fips/core";
 import { NostrRelayClient } from "./NostrRelayClient.js";
 import { WebRtcAutoConnectPolicy } from "./WebRtcAutoConnectPolicy.js";
 import { DEFAULT_FIPS_ADVERT_TTL_MS, FIPS_ADVERT_D_TAG, NostrPeerDiscovery, } from "./NostrPeerDiscovery.js";
 import { WebRtcConnection } from "./WebRtcConnection.js";
 import { WebRtcAdvertCache } from "./WebRtcAdvertCache.js";
-import { AsyncEventStream, cloneDiscoveredPeer, emptyAsyncIterable, hasPendingInboundForPeer, incomingOfferReplacesPendingDial, randomId, resolveWebRtcTransportConfig, storeBoundedId, waitForIceGatheringComplete, } from "./WebRtcTransportSupport.js";
+import { cloneDiscoveredPeer, hasPendingInboundForPeer, incomingOfferReplacesPendingDial, randomId, resolveWebRtcTransportConfig, waitForIceGatheringComplete, } from "./WebRtcTransportSupport.js";
 import { createWebRtcSignal, sendAnswerWithRouteRetry, validateWebRtcSignal, WebRtcSignalCache, } from "./WebRtcSignal.js";
 import { cancelOfferRetry, isRetryOfRejectedOffer, retryOffersAfterRestart, sendPendingOffer, } from "./WebRtcDial.js";
 class IncomingOfferHandoff extends Error {
@@ -149,11 +149,7 @@ export class WebRtcTransport {
         this.relayClients = [];
         this.ownsRelayClients = false;
         for (const dial of this.pendingDials.values()) {
-            clearTimeout(dial.timer);
-            cancelOfferRetry(dial);
-            this.pendingDials.delete(dial.sessionId);
-            dial.pc.close();
-            dial.reject(new Error("transport stopped"));
+            this.abortPendingDial(dial, new Error("transport stopped"));
         }
         for (const sessionId of this.pendingInbound.keys())
             this.clearPendingInbound(sessionId, true);
@@ -352,25 +348,18 @@ export class WebRtcTransport {
         let awaitingSessionRecovery = false;
         const connectPromise = new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
-                cancelOfferRetry(dial);
-                this.pendingDials.delete(sessionId);
                 const detail = [
                     `phase=${dial.phase}`, `connection=${pc.connectionState}`, `ice=${pc.iceConnectionState}`,
                     `signaling=${pc.signalingState}`, `local=${pc.localDescription ? "set" : "missing"}`,
                     `remote=${pc.remoteDescription ? "set" : "missing"}`,
                 ].join(",");
-                pc.close();
-                reject(new Error(`WebRTC connect timeout (${detail})`));
+                this.abortPendingDial(dial, new Error(`WebRTC connect timeout (${detail})`));
             }, this.cfg.connectTimeoutMs);
             const dial = { sessionId, remotePubkeyHex, phase: "starting", pc, dataChannel, resolve, reject, timer };
             this.pendingDials.set(sessionId, dial);
             this.startInitiatorHandshake(dial, addr).catch((err) => {
                 awaitingSessionRecovery = dial.phase === "sending-offer";
-                clearTimeout(timer);
-                cancelOfferRetry(dial);
-                this.pendingDials.delete(sessionId);
-                pc.close();
-                reject(err);
+                this.abortPendingDial(dial, err instanceof Error ? err : new Error(String(err)));
             });
         });
         this.pendingConnects.set(remotePubkeyHex, connectPromise);
@@ -409,12 +398,8 @@ export class WebRtcTransport {
         for (const [sessionId, dial] of this.pendingDials) {
             if (dial.remotePubkeyHex !== remotePubkeyHex)
                 continue;
-            clearTimeout(dial.timer);
-            cancelOfferRetry(dial);
-            this.pendingDials.delete(sessionId);
             this.knownSessionIds.delete(sessionId);
-            dial.pc.close();
-            dial.reject(new Error("WebRTC path closed"));
+            this.abortPendingDial(dial, new Error("WebRTC path closed"));
         }
         for (const [sessionId, pending] of this.pendingInbound) {
             if (pending.remotePubkeyHex === remotePubkeyHex)
@@ -543,11 +528,7 @@ export class WebRtcTransport {
             this.logger.debug("webrtc answer applied", remotePubkeyHex, valid.negotiationId);
         }
         else if (valid.kind === "reject") {
-            clearTimeout(dial.timer);
-            cancelOfferRetry(dial);
-            this.pendingDials.delete(valid.negotiationId);
-            dial.pc.close();
-            dial.reject(new Error("peer rejected"));
+            this.abortPendingDial(dial, new Error("peer rejected"));
         }
     }
     async handleDuplicateSignal(valid, duplicate, remotePubkeyHex) {
@@ -589,6 +570,38 @@ export class WebRtcTransport {
             cached.lastAttemptAtMs = Date.now();
         }
     }
+    /**
+     * Synchronous admission check + pending reservation: must not yield between
+     * checking limits and calling `this.pendingInbound.set(...)`.
+     */
+    reserveIncomingOffer(offer, remotePubkeyHex, allowed, competingDial) {
+        if (!allowed || hasPendingInboundForPeer(this.pendingInbound.values(), remotePubkeyHex))
+            return "reject";
+        if (competingDial) {
+            const retryOfRejected = isRetryOfRejectedOffer(competingDial, offer.negotiationId);
+            if (!incomingOfferReplacesPendingDial(this.localPubkeyHex, remotePubkeyHex) && !retryOfRejected) {
+                competingDial.rejectedOfferId ??= offer.negotiationId;
+                return "reject";
+            }
+            this.abortPendingDial(competingDial, new IncomingOfferHandoff());
+        }
+        const used = this.conns.size + this.pendingDials.size + this.pendingInbound.size - Number(this.conns.has(remotePubkeyHex));
+        if (used >= this.cfg.maxConnections) {
+            this.logger.warn("inbound WebRTC offer rejected at connection limit", remotePubkeyHex);
+            return "reject";
+        }
+        const hadCompetingDial = Boolean(competingDial);
+        const pc = new this.RTCPC({ iceServers: this.cfg.stunServers.map((urls) => ({ urls })) });
+        const timer = setTimeout(() => {
+            this.pendingInbound.delete(offer.negotiationId);
+            pc.close();
+            if (hadCompetingDial)
+                this.scheduleAutoReconnect(remotePubkeyHex);
+        }, this.cfg.connectTimeoutMs);
+        const pending = { timer, remotePubkeyHex, pc };
+        this.pendingInbound.set(offer.negotiationId, pending);
+        return { pending, hadCompetingDial };
+    }
     async handleIncomingOffer(offer, remotePubkeyHex, cached) {
         const context = this.ctx;
         if (this.pendingInbound.has(offer.negotiationId))
@@ -601,41 +614,14 @@ export class WebRtcTransport {
         const allowed = competingDial || !this.cfg.allowIncomingPeer || await this.cfg.allowIncomingPeer(remotePubkeyHex);
         if (this.stopping || this.ctx !== context || !this.peerAllowed(remotePubkeyHex))
             return;
-        if (!allowed || hasPendingInboundForPeer(this.pendingInbound.values(), remotePubkeyHex)) {
+        const reserved = this.reserveIncomingOffer(offer, remotePubkeyHex, Boolean(allowed), competingDial);
+        if (reserved === "reject") {
             await this.rejectIncomingOffer(offer, remotePubkeyHex, cached);
             return;
         }
-        if (competingDial) {
-            const retryOfRejected = isRetryOfRejectedOffer(competingDial, offer.negotiationId);
-            if (!incomingOfferReplacesPendingDial(this.localPubkeyHex, remotePubkeyHex) && !retryOfRejected) {
-                competingDial.rejectedOfferId ??= offer.negotiationId;
-                await this.rejectIncomingOffer(offer, remotePubkeyHex, cached);
-                return;
-            }
-            clearTimeout(competingDial.timer);
-            cancelOfferRetry(competingDial);
-            this.pendingDials.delete(competingDial.sessionId);
-            competingDial.pc.close();
-            competingDial.reject(new IncomingOfferHandoff());
-        }
-        const used = this.conns.size + this.pendingDials.size + this.pendingInbound.size - Number(this.conns.has(remotePubkeyHex));
-        if (used >= this.cfg.maxConnections) {
-            this.logger.warn("inbound WebRTC offer rejected at connection limit", remotePubkeyHex);
-            await this.rejectIncomingOffer(offer, remotePubkeyHex, cached);
-            return;
-        }
-        // Admission and the pending reservation must stay synchronous. Yielding here
-        // lets concurrent offers exceed the limit or create a connection after stop.
+        const { pending, hadCompetingDial } = reserved;
+        const { pc } = pending;
         const remoteAddr = { transport: "webrtc", addr: remotePubkeyHex };
-        const pc = new this.RTCPC({ iceServers: this.cfg.stunServers.map((urls) => ({ urls })) });
-        const timer = setTimeout(() => {
-            this.pendingInbound.delete(offer.negotiationId);
-            pc.close();
-            if (competingDial)
-                this.scheduleAutoReconnect(remotePubkeyHex);
-        }, this.cfg.connectTimeoutMs);
-        const pending = { timer, remotePubkeyHex, pc };
-        this.pendingInbound.set(offer.negotiationId, pending);
         const ownsInbound = () => this.pendingInbound.get(offer.negotiationId) === pending;
         const dcPromise = new Promise((resolve) => {
             pc.ondatachannel = (evt) => resolve(evt.channel);
@@ -666,7 +652,7 @@ export class WebRtcTransport {
         catch (err) {
             this.clearPendingInbound(offer.negotiationId);
             pc.close();
-            if (competingDial)
+            if (hadCompetingDial)
                 this.scheduleAutoReconnect(remotePubkeyHex);
             throw err;
         }
@@ -798,11 +784,17 @@ export class WebRtcTransport {
     autoConnectCapacityUsed() {
         return this.conns.size + this.pendingDials.size + this.pendingInbound.size + this.autoConnectPeers.size;
     }
+    abortPendingDial(dial, error) {
+        clearTimeout(dial.timer);
+        cancelOfferRetry(dial);
+        this.pendingDials.delete(dial.sessionId);
+        dial.pc.close();
+        dial.reject(error);
+    }
     rememberKnownSession(sessionId) {
-        storeBoundedId(this.knownSessionIds, sessionId, MAX_SESSION_IDS);
+        addBounded(this.knownSessionIds, sessionId, MAX_SESSION_IDS);
     }
     maxSpeculativeAutoConnects() {
         return Math.max(1, Math.floor(this.cfg.maxConnections / 2));
     }
 }
-//# sourceMappingURL=WebRtcTransport.js.map

@@ -1,3 +1,4 @@
+import { putBounded } from "@fips/core";
 import { computeEventId, signEvent, verifyEventSignature } from "./nostrEvent.js";
 import { advertExpiryMs } from "./WebRtcTransportSupport.js";
 export const FIPS_ADVERT_KIND = 37_195;
@@ -154,13 +155,7 @@ export class NostrPeerDiscovery {
             return true;
         if (!verifyEventSignature(event.sig, event.id, event.pubkey))
             return false;
-        this.verifiedEventSigs.delete(event.id);
-        if (this.verifiedEventSigs.size >= MAX_VERIFIED_EVENT_SIGS) {
-            const oldest = this.verifiedEventSigs.keys().next().value;
-            if (oldest !== undefined)
-                this.verifiedEventSigs.delete(oldest);
-        }
-        this.verifiedEventSigs.set(event.id, event.sig);
+        putBounded(this.verifiedEventSigs, event.id, event.sig, MAX_VERIFIED_EVENT_SIGS);
         return true;
     }
 }
@@ -244,4 +239,3 @@ function boundedAdvertTags(tags) {
     }
     return true;
 }
-//# sourceMappingURL=NostrPeerDiscovery.js.map

@@ -10,4 +10,3 @@ export declare class PeerAdmission {
     assertPeer(pubkey: Uint8Array): void;
     assertNode(nodeAddr: NodeAddr): void;
 }
-//# sourceMappingURL=PeerAdmission.d.ts.map

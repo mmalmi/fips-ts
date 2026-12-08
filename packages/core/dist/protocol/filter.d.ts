@@ -34,4 +34,3 @@ export declare function decodeFilterAnnouncePayload(payload: Uint8Array): Filter
  * unknown size_class or truncated payloads.
  */
 export declare function decodeFilterAnnounce(buf: Uint8Array): FilterAnnounce;
-//# sourceMappingURL=filter.d.ts.map

@@ -51,7 +51,7 @@ export interface FmpCommonPrefix {
   payloadLen: number;
 }
 
-function writeCommonPrefix(buf: Uint8Array, p: FmpCommonPrefix): void {
+export function writeCommonPrefix(buf: Uint8Array, p: FmpCommonPrefix): void {
   if (p.version < 0 || p.version > 0xf) throw new RangeError("version 4-bit");
   if (p.phase < 0 || p.phase > 0xf) throw new RangeError("phase 4-bit");
   if (!Number.isInteger(p.payloadLen) || p.payloadLen < 0 || p.payloadLen > 0xffff) {

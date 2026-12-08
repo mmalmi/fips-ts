@@ -90,4 +90,3 @@ function parseKey(key) {
     const i = key.indexOf(":");
     return { transport: key.slice(0, i), addr: key.slice(i + 1) };
 }
-//# sourceMappingURL=MemoryTransport.js.map

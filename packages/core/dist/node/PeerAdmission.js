@@ -28,4 +28,3 @@ export class PeerAdmission {
             throw new Error("FIPS endpoint is blocked");
     }
 }
-//# sourceMappingURL=PeerAdmission.js.map

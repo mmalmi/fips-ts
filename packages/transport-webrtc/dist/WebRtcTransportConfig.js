@@ -3,4 +3,3 @@ export const DEFAULT_STUN_SERVERS = Object.freeze([
     "stun:stun.cloudflare.com:3478",
 ]);
 export const DEFAULT_ICE_GATHER_TIMEOUT_MS = 2_000;
-//# sourceMappingURL=WebRtcTransportConfig.js.map

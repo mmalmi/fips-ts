@@ -34,4 +34,3 @@ export interface WebRtcTransportConfig {
     debug?: boolean;
     logger?: Logger;
 }
-//# sourceMappingURL=WebRtcTransportConfig.d.ts.map

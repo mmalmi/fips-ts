@@ -33,4 +33,3 @@ export declare function verifySchnorr(signature: Uint8Array, message: Uint8Array
  * the same x). Without this hash, Noise handshakes do not interop with Rust.
  */
 export declare function ecdh(secretKey: Uint8Array, peerCompressedPubkey: Uint8Array): Uint8Array;
-//# sourceMappingURL=index.d.ts.map

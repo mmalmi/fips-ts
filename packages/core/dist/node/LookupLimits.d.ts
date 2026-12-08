@@ -41,4 +41,3 @@ export declare class LookupForwardDeferrals {
     defer(targetHex: string, ingressHex: string, delayMs: number, run: () => void): boolean;
     clear(): void;
 }
-//# sourceMappingURL=LookupLimits.d.ts.map

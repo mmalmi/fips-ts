@@ -17,6 +17,9 @@ import { peerNodeKey, type AdjacentPeer } from "./PeerState.js";
 
 export { peerNodeKey };
 
+/** Shared resolved Promise used to skip redundant Promise/catch allocations on sync hot paths. */
+export const RESOLVED_VOID: Promise<void> = Promise.resolve();
+
 export function frameCapacity(peer: AdjacentPeer): number {
   return Math.min(0xffff, peer.transport.maxFrameBytes ?? peer.transport.mtu);
 }
@@ -29,20 +32,22 @@ export function selectCarrier(
   minMtu: number,
 ): AdjacentPeer | undefined {
   if (!preferred) return undefined;
-  const usable = (peer: AdjacentPeer) => peer.link.state === "established"
-    && peer.pubkeyHex !== excludedPeer?.pubkeyHex && frameCapacity(peer) >= minMtu;
-  if (usable(preferred)) return preferred;
+  const excludedHex = excludedPeer?.pubkeyHex;
+  if (preferred.link.state === "established"
+    && preferred.pubkeyHex !== excludedHex
+    && frameCapacity(preferred) >= minMtu) {
+    return preferred;
+  }
   const nodeHex = peerNodeKey(preferred);
   for (const peer of peers) {
-    if (usable(peer) && peerNodeKey(peer) === nodeHex) return peer;
+    if (peer.link.state === "established"
+      && peer.pubkeyHex !== excludedHex
+      && frameCapacity(peer) >= minMtu
+      && peerNodeKey(peer) === nodeHex) {
+      return peer;
+    }
   }
   return undefined;
-}
-
-export function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 }
 
 export function discoveryPublicKey(discovered: {

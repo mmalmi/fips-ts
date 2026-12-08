@@ -26,15 +26,22 @@ const scratchNonce = new Uint8Array(12);
 
 function validateCounter(counter: bigint): void {
   if (typeof counter !== "bigint") throw new TypeError("u64le expects bigint");
-  if (counter < 0n || counter > U64_MAX) {
-    throw new RangeError(`u64 out of range: ${counter}`);
-  }
+  if (counter < 0n || counter > U64_MAX) throw new RangeError(`u64 out of range: ${counter}`);
+}
+
+function validateKeyAndCounter(key: Uint8Array, counter: bigint): void {
+  if (key.length !== 32) throw new Error("AEAD key must be 32 bytes");
+  validateCounter(counter);
 }
 
 function writeNonceInto(target: Uint8Array, counter: bigint): Uint8Array {
   validateCounter(counter);
   writeU64le(target, 4, counter);
   return target;
+}
+
+function wasmKernelFor(aadLen: number): WasmAeadKernel | null {
+  return aadLen <= AEAD_WASM_MAX_AAD_LEN ? getWasmAeadKernel() : null;
 }
 
 function wasmRunSeal(
@@ -44,14 +51,13 @@ function wasmRunSeal(
   plaintext: Uint8Array,
   aad: Uint8Array,
 ): void {
-  const n1 = Number(counter & U32_MASK) >>> 0;
-  const n2 = Number(counter >> 32n) >>> 0;
   const { mem } = w;
   mem.set(key, AEAD_WASM_KEY_OFF);
   if (aad.length > 0) mem.set(aad, AEAD_WASM_AAD_OFF);
   if (plaintext.length > 0) mem.set(plaintext, AEAD_WASM_DATA_OFF);
-  const rc = w.aead_seal(0, n1, n2, plaintext.length, aad.length);
-  if (rc !== 0) throw new Error("AEAD seal failed");
+  if (w.aead_seal(0, Number(counter & U32_MASK) >>> 0, Number(counter >> 32n) >>> 0, plaintext.length, aad.length) !== 0) {
+    throw new Error("AEAD seal failed");
+  }
 }
 
 function wasmRunOpen(
@@ -61,13 +67,11 @@ function wasmRunOpen(
   ciphertext: Uint8Array,
   aad: Uint8Array,
 ): number {
-  const n1 = Number(counter & U32_MASK) >>> 0;
-  const n2 = Number(counter >> 32n) >>> 0;
   const { mem } = w;
   mem.set(key, AEAD_WASM_KEY_OFF);
   if (aad.length > 0) mem.set(aad, AEAD_WASM_AAD_OFF);
   mem.set(ciphertext, AEAD_WASM_DATA_OFF);
-  const ptLen = w.aead_open(0, n1, n2, ciphertext.length, aad.length);
+  const ptLen = w.aead_open(0, Number(counter & U32_MASK) >>> 0, Number(counter >> 32n) >>> 0, ciphertext.length, aad.length);
   if (ptLen < 0) throw new Error("invalid tag");
   return ptLen;
 }
@@ -79,10 +83,7 @@ export function getAeadBackend(): AeadBackend {
   return getActiveAeadBackend();
 }
 
-/**
- * Build the 12-byte ChaCha20-Poly1305 nonce per FIPS spec:
- *   4 bytes zero || 8 bytes LE counter
- */
+/** Build the 12-byte ChaCha20-Poly1305 nonce per FIPS spec: 4 bytes zero || 8 bytes LE counter. */
 export function noiseNonce(counter: bigint): Uint8Array {
   return writeNonceInto(new Uint8Array(12), counter);
 }
@@ -95,10 +96,8 @@ export function aeadSeal(
   aad: Uint8Array,
 ): Uint8Array {
   if (plaintext.length > MAX_TRANSPORT_PLAINTEXT) throw new RangeError("Noise plaintext too large");
-  if (key.length !== 32) throw new Error("AEAD key must be 32 bytes");
-  validateCounter(counter);
-
-  const w = aad.length <= AEAD_WASM_MAX_AAD_LEN ? getWasmAeadKernel() : null;
+  validateKeyAndCounter(key, counter);
+  const w = wasmKernelFor(aad.length);
   if (w !== null) {
     wasmRunSeal(w, key, counter, plaintext, aad);
     const outLen = plaintext.length + AEAD_WASM_TAG_LEN;
@@ -118,15 +117,12 @@ export function aeadSealInto(
   output: Uint8Array,
 ): void {
   if (plaintext.length > MAX_TRANSPORT_PLAINTEXT) throw new RangeError("Noise plaintext too large");
-  if (key.length !== 32) throw new Error("AEAD key must be 32 bytes");
-  validateCounter(counter);
-
+  validateKeyAndCounter(key, counter);
   const expectedLen = plaintext.length + AEAD_WASM_TAG_LEN;
   if (output.length !== expectedLen) {
     throw new Error(`invalid output length, expected ${expectedLen}, got: ${output.length}`);
   }
-
-  const w = aad.length <= AEAD_WASM_MAX_AAD_LEN ? getWasmAeadKernel() : null;
+  const w = wasmKernelFor(aad.length);
   if (w !== null) {
     wasmRunSeal(w, key, counter, plaintext, aad);
     output.set(w.mem.subarray(AEAD_WASM_DATA_OFF, AEAD_WASM_DATA_OFF + expectedLen));
@@ -142,24 +138,7 @@ export function aeadOpen(
   ciphertext: Uint8Array,
   aad: Uint8Array,
 ): Uint8Array {
-  if (ciphertext.length > MAX_TRANSPORT_CIPHERTEXT) throw new RangeError("Noise ciphertext too large");
-  if (key.length !== 32) throw new Error("AEAD key must be 32 bytes");
-  validateCounter(counter);
-  if (ciphertext.length < AEAD_WASM_TAG_LEN) {
-    throw new Error(`invalid ciphertext length: smaller than tagLength=${AEAD_WASM_TAG_LEN}`);
-  }
-
-  const w = aad.length <= AEAD_WASM_MAX_AAD_LEN ? getWasmAeadKernel() : null;
-  if (w !== null) {
-    const ptLen = wasmRunOpen(w, key, counter, ciphertext, aad);
-    const out = new Uint8Array(ptLen);
-    if (ptLen > 0) {
-      out.set(w.mem.subarray(AEAD_WASM_DATA_OFF, AEAD_WASM_DATA_OFF + ptLen));
-      w.mem.fill(0, AEAD_WASM_DATA_OFF, AEAD_WASM_DATA_OFF + ptLen);
-    }
-    return out;
-  }
-  return chacha20poly1305(key, writeNonceInto(scratchNonce, counter), aad).decrypt(ciphertext);
+  return aeadOpenExtract(key, counter, ciphertext, aad, (pt) => new Uint8Array(pt));
 }
 
 /**
@@ -176,13 +155,11 @@ export function aeadOpenExtract<T>(
   extract: (plaintext: Uint8Array) => T,
 ): T {
   if (ciphertext.length > MAX_TRANSPORT_CIPHERTEXT) throw new RangeError("Noise ciphertext too large");
-  if (key.length !== 32) throw new Error("AEAD key must be 32 bytes");
-  validateCounter(counter);
+  validateKeyAndCounter(key, counter);
   if (ciphertext.length < AEAD_WASM_TAG_LEN) {
     throw new Error(`invalid ciphertext length: smaller than tagLength=${AEAD_WASM_TAG_LEN}`);
   }
-
-  const w = aad.length <= AEAD_WASM_MAX_AAD_LEN ? getWasmAeadKernel() : null;
+  const w = wasmKernelFor(aad.length);
   if (w !== null) {
     const ptLen = wasmRunOpen(w, key, counter, ciphertext, aad);
     try {

@@ -56,4 +56,3 @@ export declare class VirtualEthernetTransport implements Transport {
 }
 export declare function parseMac(value: string | Uint8Array): Uint8Array;
 export declare function formatMac(mac: Uint8Array): string;
-//# sourceMappingURL=VirtualEthernetTransport.d.ts.map

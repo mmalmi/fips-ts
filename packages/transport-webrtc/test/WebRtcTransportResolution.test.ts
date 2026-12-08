@@ -366,8 +366,12 @@ describe("WebRtcTransport NodeAddr resolution", () => {
         createdAtMs: now, expiresAtMs: now + 60_000, payload: { sdp: "v=0" },
       });
       await vi.waitFor(() => expect(admission).toHaveBeenCalledOnce());
-      if (reason === "revoked") allowed = false;
-      else { await transport.stop(); await transport.start(context()); }
+      if (reason === "revoked") {
+        allowed = false;
+      } else {
+        await transport.stop();
+        await transport.start(context());
+      }
       finish(true);
       await offer;
       expect(allocate).not.toHaveBeenCalled();

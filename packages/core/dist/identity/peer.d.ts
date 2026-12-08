@@ -22,4 +22,3 @@ export declare class PeerIdentity {
      */
     verify(data: Uint8Array, signature: Uint8Array): boolean;
 }
-//# sourceMappingURL=peer.d.ts.map

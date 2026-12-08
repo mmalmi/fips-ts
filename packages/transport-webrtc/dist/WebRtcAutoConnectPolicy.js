@@ -1,3 +1,4 @@
+import { putBounded } from "@fips/core";
 const FAILURE_COOLDOWN_MS = 30_000;
 // Preferred peers (an application's own devices or ingress) retry promptly and
 // are never put in the long wait, like native auto-reconnect peers, but back
@@ -81,13 +82,7 @@ export class WebRtcAutoConnectPolicy {
         let failures = this.failureStreaks.get(remote) ?? 0;
         if (attributable) {
             failures += 1;
-            this.failureStreaks.delete(remote);
-            if (this.failureStreaks.size >= MAX_FAILURE_STREAKS) {
-                const oldest = this.failureStreaks.keys().next().value;
-                if (oldest !== undefined)
-                    this.failureStreaks.delete(oldest);
-            }
-            this.failureStreaks.set(remote, failures);
+            putBounded(this.failureStreaks, remote, failures, MAX_FAILURE_STREAKS);
         }
         const cooldownMs = this.isPreferred(remote)
             ? Math.min(PREFERRED_FAILURE_COOLDOWN_MS * 2 ** Math.max(0, Math.min(failures - 1, 16)), PREFERRED_MAX_COOLDOWN_MS)
@@ -154,4 +149,3 @@ function missedRefresh(candidate, nowMs) {
     const refreshDueMs = createdAtMs + Math.max(0, candidate.expiresAtMs - createdAtMs) / 2;
     return nowMs > refreshDueMs + ADVERT_REFRESH_GRACE_MS;
 }
-//# sourceMappingURL=WebRtcAutoConnectPolicy.js.map

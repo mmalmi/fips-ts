@@ -29,4 +29,3 @@ export declare class OriginLookupRegistry {
     private nextRequestId;
     private remove;
 }
-//# sourceMappingURL=OriginLookupRegistry.d.ts.map

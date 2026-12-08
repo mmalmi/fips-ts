@@ -1,5 +1,4 @@
-import { toHex } from "@fips/core";
-import { randomBytes } from "@noble/hashes/utils";
+import { randomBytes, toHex } from "@fips/core";
 import { DEFAULT_STUN_SERVERS, DEFAULT_ICE_GATHER_TIMEOUT_MS, } from "./WebRtcTransportConfig.js";
 export function resolveWebRtcTransportConfig(config) {
     const maxConnections = config.maxConnections ?? 32;
@@ -50,51 +49,6 @@ export function waitForIceGatheringComplete(pc, timeoutMs) {
         pc.addEventListener("connectionstatechange", onChange);
     });
 }
-const MAX_QUEUED_EVENTS = 256;
-export class AsyncEventStream {
-    values = [];
-    waiters = [];
-    closed = false;
-    push(value) {
-        if (this.closed)
-            return;
-        const waiter = this.waiters.shift();
-        if (waiter) {
-            waiter({ done: false, value });
-        }
-        else {
-            if (this.values.length >= MAX_QUEUED_EVENTS)
-                this.values.shift();
-            this.values.push(value);
-        }
-    }
-    close() {
-        if (this.closed)
-            return;
-        this.closed = true;
-        this.values.length = 0;
-        for (const waiter of this.waiters.splice(0)) {
-            waiter({ done: true, value: undefined });
-        }
-    }
-    [Symbol.asyncIterator]() {
-        return {
-            next: () => {
-                const value = this.values.shift();
-                if (value !== undefined)
-                    return Promise.resolve({ done: false, value });
-                if (this.closed)
-                    return Promise.resolve({ done: true, value: undefined });
-                return new Promise((resolve) => {
-                    this.waiters.push(resolve);
-                });
-            },
-        };
-    }
-}
-export async function* emptyAsyncIterable() {
-    return;
-}
 export function cloneDiscoveredPeer(peer) {
     return {
         remoteAddr: { ...peer.remoteAddr },
@@ -124,13 +78,3 @@ export function advertExpiryMs(event, ttlMs, nowMs) {
         return undefined;
     return Math.min(localExpiryMs, advertisedExpiryMs);
 }
-export function storeBoundedId(set, key, maxEntries) {
-    set.delete(key);
-    if (set.size >= maxEntries) {
-        const oldest = set.values().next().value;
-        if (oldest !== undefined)
-            set.delete(oldest);
-    }
-    set.add(key);
-}
-//# sourceMappingURL=WebRtcTransportSupport.js.map

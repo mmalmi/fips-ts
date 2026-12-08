@@ -29,7 +29,7 @@ export const FMP_AEAD_TAG_LEN = 16;
 /** Link-message types after the FMP timestamp header. */
 export const FMP_INNER_DATA = 0x00; // LinkMessageType.SessionDatagram
 export const FMP_INNER_KEEPALIVE = 0x51; // LinkMessageType.Heartbeat
-function writeCommonPrefix(buf, p) {
+export function writeCommonPrefix(buf, p) {
     if (p.version < 0 || p.version > 0xf)
         throw new RangeError("version 4-bit");
     if (p.phase < 0 || p.phase > 0xf)
@@ -186,4 +186,3 @@ export function peekFmpPhase(buf) {
         throw new Error("empty FMP packet");
     return buf[0] & 0xf;
 }
-//# sourceMappingURL=wire.js.map

@@ -306,4 +306,3 @@ export class NoiseHandshake {
         this.ss.mixKey(shared);
     }
 }
-//# sourceMappingURL=handshake.js.map

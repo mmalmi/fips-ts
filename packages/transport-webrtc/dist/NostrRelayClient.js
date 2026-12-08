@@ -248,4 +248,3 @@ function isNostrEventObject(value) {
         && Array.isArray(ev.tags)
         && ev.tags.every((tag) => Array.isArray(tag) && tag.every((item) => typeof item === "string"));
 }
-//# sourceMappingURL=NostrRelayClient.js.map

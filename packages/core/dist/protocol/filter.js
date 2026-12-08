@@ -89,4 +89,3 @@ export function decodeFilterAnnounce(buf) {
     }
     return decodeFilterAnnouncePayload(buf.subarray(1));
 }
-//# sourceMappingURL=filter.js.map

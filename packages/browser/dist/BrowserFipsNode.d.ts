@@ -12,4 +12,3 @@ export interface CreateBrowserFipsNodeConfig {
 }
 export declare function createBrowserFipsNode(cfg: CreateBrowserFipsNodeConfig): Promise<FipsNode>;
 export type { FipsServiceHandler };
-//# sourceMappingURL=BrowserFipsNode.d.ts.map

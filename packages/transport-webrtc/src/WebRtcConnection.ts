@@ -1,4 +1,4 @@
-import type { Logger, TransportAddress } from "@fips/core";
+import { bytesEqual, type Logger, type TransportAddress } from "@fips/core";
 
 export interface WebRtcConnectionConfig {
   remotePubkeyHex: string;        // 33-byte compressed hex
@@ -55,7 +55,7 @@ export class WebRtcConnection {
       else if (ev.data instanceof Uint8Array) buf = ev.data;
       else if (typeof ev.data === "string") buf = textEncoder.encode(ev.data);
       else return;
-      if (isReadyFrame(buf)) {
+      if (bytesEqual(buf, READY_FRAME)) {
         this.remoteReady = true;
         this.logger?.debug("webrtc ready received", this.remotePubkeyHex);
         if (this.fallbackTimer) {
@@ -154,12 +154,4 @@ export class WebRtcConnection {
     try { this.dataChannel.close(); } catch { /* ignore */ }
     try { this.pc.close(); } catch { /* ignore */ }
   }
-}
-
-function isReadyFrame(data: Uint8Array): boolean {
-  if (data.length !== READY_FRAME.length) return false;
-  for (let i = 0; i < READY_FRAME.length; i++) {
-    if (data[i] !== READY_FRAME[i]) return false;
-  }
-  return true;
 }

@@ -77,6 +77,10 @@ export class LearnedRouteTable {
     this.routes.set(destination, routes);
   }
 
+  get hasAny(): boolean {
+    return this.routes.size > 0;
+  }
+
   pathMtu(destination: string, nextHop: string, nowMs: number): number | undefined {
     const route = this.routes.get(destination)?.find((candidate) => candidate.nextHop === nextHop);
     return route && (route.pathMtuExpiresAtMs ?? 0) > nowMs ? route.pathMtu : undefined;

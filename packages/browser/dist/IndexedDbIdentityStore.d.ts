@@ -10,8 +10,5 @@ export declare class IndexedDbIdentityStore implements IdentityStore {
     getOrCreateIdentity(): Promise<FipsIdentity>;
     importNsec(secretKeyHex: string): Promise<void>;
     exportNsec(): Promise<string>;
-    private openDb;
-    private load;
-    private save;
+    private run;
 }
-//# sourceMappingURL=IndexedDbIdentityStore.d.ts.map

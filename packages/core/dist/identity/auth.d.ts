@@ -26,4 +26,3 @@ export declare function signChallenge(identity: FipsIdentity, challenge: Uint8Ar
 export declare function verifyChallenge(challenge: Uint8Array, response: AuthResponse): NodeAddr;
 /** Generate a fresh 32-byte random challenge. */
 export declare function generateAuthChallenge(): Uint8Array;
-//# sourceMappingURL=auth.d.ts.map

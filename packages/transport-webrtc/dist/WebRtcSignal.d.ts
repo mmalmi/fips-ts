@@ -44,4 +44,3 @@ export declare class WebRtcSignalCache {
     clear(): void;
     private prune;
 }
-//# sourceMappingURL=WebRtcSignal.d.ts.map

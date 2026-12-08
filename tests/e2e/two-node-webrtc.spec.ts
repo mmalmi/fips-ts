@@ -97,49 +97,19 @@ test("a restarted peer with the same identity replaces its stale WebRTC session"
   await page.waitForFunction(() => !!window.__fipsHarness);
 
   const result = await page.evaluate(async (replacementRelayUrl) => {
-    const [incomingAccepted, redialConverged] = await Promise.all([
-      window.__fipsHarness.autoConnectWebRtcPeerRestart(
-        window.__fipsTestRelayUrl!,
-        replacementRelayUrl,
-        true,
-      ),
-      window.__fipsHarness.autoConnectWebRtcPeerRestart(
-        window.__fipsTestRelayUrl!,
-        replacementRelayUrl,
-        false,
-      ),
+    const relayUrl = window.__fipsTestRelayUrl!;
+    const [incomingAccepted, redialConverged, relayReplay] = await Promise.all([
+      window.__fipsHarness.autoConnectWebRtcPeerRestart(relayUrl, replacementRelayUrl, true),
+      window.__fipsHarness.autoConnectWebRtcPeerRestart(relayUrl, replacementRelayUrl, false),
+      window.__fipsHarness.autoConnectWebRtcPeerRestart(relayUrl, relayUrl, false),
     ]);
-    return { incomingAccepted, redialConverged };
+    return { incomingAccepted, redialConverged, relayReplay };
   }, replacementRelay.url);
 
+  const expected = { first: "before-peer-restart", second: "after-peer-restart" };
   expect(result).toEqual({
-    incomingAccepted: {
-      first: "before-peer-restart",
-      second: "after-peer-restart",
-    },
-    redialConverged: {
-      first: "before-peer-restart",
-      second: "after-peer-restart",
-    },
-  });
-});
-
-test("a replacement page ignores replayed Msg1 state and completes its fresh dial", async ({ page }) => {
-  await page.addInitScript((url) => {
-    window.__fipsTestRelayUrl = url;
-  }, relay.url);
-
-  await page.goto("/");
-  await page.waitForFunction(() => !!window.__fipsHarness);
-
-  const result = await page.evaluate(async () => {
-    return window.__fipsHarness.autoConnectWebRtcPeerRestartWithRelayReplay(
-      window.__fipsTestRelayUrl!,
-    );
-  });
-
-  expect(result).toEqual({
-    first: "before-peer-restart",
-    second: "after-peer-restart",
+    incomingAccepted: expected,
+    redialConverged: expected,
+    relayReplay: expected,
   });
 });

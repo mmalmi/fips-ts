@@ -80,4 +80,3 @@ export declare class BloomAggregate {
     forPeerExcluding(excluded: BloomExclusion | undefined): BloomFilter;
 }
 export {};
-//# sourceMappingURL=index.d.ts.map

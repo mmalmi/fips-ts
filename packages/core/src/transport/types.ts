@@ -98,3 +98,67 @@ export const noopLogger: Logger = {
   warn: () => {},
   error: () => {},
 };
+
+/** Bounded single-consumer async queue shared by transport discovery streams. */
+export class AsyncEventStream<T> implements AsyncIterable<T> {
+  private readonly values: T[] = [];
+  private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];
+  private closed = false;
+
+  constructor(private readonly maxValues = 256) {}
+
+  push(value: T): void {
+    if (this.closed) return;
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      waiter({ done: false, value });
+      return;
+    }
+    if (this.values.length >= this.maxValues) this.values.shift();
+    this.values.push(value);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.values.length = 0;
+    for (const waiter of this.waiters.splice(0)) waiter({ done: true, value: undefined });
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T> {
+    return {
+      next: () => {
+        const value = this.values.shift();
+        if (value !== undefined) return Promise.resolve({ done: false, value });
+        if (this.closed) return Promise.resolve({ done: true, value: undefined });
+        return new Promise<IteratorResult<T>>((resolve) => {
+          this.waiters.push(resolve);
+        });
+      },
+    };
+  }
+}
+
+export async function* emptyAsyncIterable<T>(): AsyncIterable<T> {
+  return;
+}
+
+/** Insert or refresh a Map entry while bounding total size by oldest insertion order. */
+export function putBounded<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  map.delete(key);
+  if (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+/** Insert or refresh a Set member while bounding total size by oldest insertion order. */
+export function addBounded<K>(set: Set<K>, key: K, maxEntries: number): void {
+  set.delete(key);
+  if (set.size >= maxEntries) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(key);
+}

@@ -1,4 +1,5 @@
 import { BinaryReader, BinaryWriter } from "../codec/binary.js";
+import { decodeCommonPrefix, writeCommonPrefix } from "../fmp/wire.js";
 import { FSP_PHASE_MSG1, FSP_PHASE_MSG2, FSP_PHASE_MSG3, FSP_VERSION } from "../fsp/wire.js";
 /** Both endpoints may carry established FSP records directly on a transport. */
 export const SESSION_FLAG_DIRECT_FSP_TRANSPORT = 0x04;
@@ -35,20 +36,14 @@ function decodeSessionCoordsFrame(frame, expectedPhase) {
     return { srcCoords, destCoords, flags, handshakePayload: r.bytes(r.u16le()) };
 }
 function encodeSessionHandshakeFrame(phase, body) {
-    const w = new BinaryWriter(4 + body.length);
-    w.u8(((FSP_VERSION & 0xf) << 4) | (phase & 0xf));
-    w.u8(0);
-    w.u16le(body.length);
-    w.bytes(body);
-    return w.toBytes();
+    const out = new Uint8Array(4 + body.length);
+    writeCommonPrefix(out, { version: FSP_VERSION, phase, flags: 0, payloadLen: body.length });
+    out.set(body, 4);
+    return out;
 }
 function decodeSessionHandshakeFrame(frame, expectedPhase) {
     const r = new BinaryReader(frame);
-    const versionAndPhase = r.u8();
-    const version = (versionAndPhase >>> 4) & 0xf;
-    const phase = versionAndPhase & 0xf;
-    const flags = r.u8();
-    const payloadLen = r.u16le();
+    const { version, phase, flags, payloadLen } = decodeCommonPrefix(r);
     if (version !== FSP_VERSION)
         throw new Error("bad FSP version");
     if (phase !== expectedPhase)
@@ -75,4 +70,3 @@ function decodeCoords(r) {
         coords.push(r.bytes(16));
     return coords;
 }
-//# sourceMappingURL=session.js.map

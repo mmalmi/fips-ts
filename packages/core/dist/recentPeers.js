@@ -58,18 +58,27 @@ export function observeAuthenticatedPeer(recentPeers, remoteNpub, authenticatedA
     const parsedUdpAddr = udpAddr === undefined
         ? undefined
         : requireReusableUdpSocketAddr(udpAddr, "UDP addr");
-    const peers = clonePeers(parsed.peers);
+    const peers = parsed.peers;
     const existing = peers[remoteNpub];
     const lastAuthenticatedAtMs = Math.max(existing?.last_authenticated_at_ms ?? 0, authenticatedAtMs);
     let endpoints = existing?.endpoints ?? [];
     if (parsedUdpAddr !== undefined) {
-        const previous = endpoints.find((endpoint) => (requireReusableUdpSocketAddr(endpoint.addr, "cached UDP addr").key === parsedUdpAddr.key));
-        endpoints = endpoints.filter((endpoint) => (requireReusableUdpSocketAddr(endpoint.addr, "cached UDP addr").key !== parsedUdpAddr.key));
-        endpoints.push({
+        let previousAtMs = 0;
+        const retained = [];
+        for (const endpoint of endpoints) {
+            if (requireReusableUdpSocketAddr(endpoint.addr, "cached UDP addr").key === parsedUdpAddr.key) {
+                previousAtMs = Math.max(previousAtMs, endpoint.last_authenticated_at_ms);
+            }
+            else {
+                retained.push(endpoint);
+            }
+        }
+        retained.push({
             transport: "udp",
             addr: parsedUdpAddr.canonical,
-            last_authenticated_at_ms: Math.max(previous?.last_authenticated_at_ms ?? 0, authenticatedAtMs),
+            last_authenticated_at_ms: Math.max(previousAtMs, authenticatedAtMs),
         });
+        endpoints = retained;
     }
     endpoints.sort(compareEndpoints);
     endpoints.length = Math.min(endpoints.length, RECENT_PEERS_MAX_ENDPOINTS);
@@ -112,11 +121,15 @@ function parseRecentPeer(value) {
     if (peer.endpoints.length > RECENT_PEERS_MAX_ENDPOINTS) {
         throw new Error(`recent peer exceeds ${RECENT_PEERS_MAX_ENDPOINTS} endpoints`);
     }
-    const endpoints = peer.endpoints.map((endpoint) => parseRecentPeerEndpoint(endpoint, lastAuthenticatedAtMs));
-    const addresses = new Set(endpoints.map(({ addr }) => (requireReusableUdpSocketAddr(addr, "recent peer endpoint addr").key)));
-    if (addresses.size !== endpoints.length) {
-        throw new Error("recent peer endpoints must have unique UDP addresses");
-    }
+    const addresses = new Set();
+    const endpoints = peer.endpoints.map((endpoint) => {
+        const parsed = parseRecentPeerEndpoint(endpoint, lastAuthenticatedAtMs);
+        if (addresses.has(parsed.key)) {
+            throw new Error("recent peer endpoints must have unique UDP addresses");
+        }
+        addresses.add(parsed.key);
+        return parsed.endpoint;
+    });
     return { last_authenticated_at_ms: lastAuthenticatedAtMs, endpoints };
 }
 function parseRecentPeerEndpoint(value, peerAuthenticatedAtMs) {
@@ -125,15 +138,18 @@ function parseRecentPeerEndpoint(value, peerAuthenticatedAtMs) {
     if (endpoint.transport !== "udp") {
         throw new Error("recent peer endpoint transport must be udp");
     }
-    const addr = requireReusableUdpSocketAddr(endpoint.addr, "recent peer endpoint addr").addr;
+    const { addr, key } = requireReusableUdpSocketAddr(endpoint.addr, "recent peer endpoint addr");
     const lastAuthenticatedAtMs = requireTimestamp(endpoint.last_authenticated_at_ms, "recent peer endpoint last_authenticated_at_ms");
     if (lastAuthenticatedAtMs > peerAuthenticatedAtMs) {
         throw new Error("recent peer endpoint is newer than its peer");
     }
     return {
-        transport: "udp",
-        addr,
-        last_authenticated_at_ms: lastAuthenticatedAtMs,
+        key,
+        endpoint: {
+            transport: "udp",
+            addr,
+            last_authenticated_at_ms: lastAuthenticatedAtMs,
+        },
     };
 }
 function capPeers(peers) {
@@ -141,12 +157,6 @@ function capPeers(peers) {
         .sort(([leftNpub, left], [rightNpub, right]) => (right.last_authenticated_at_ms - left.last_authenticated_at_ms
         || compareStrings(rightNpub, leftNpub)))
         .slice(0, RECENT_PEERS_MAX_PEERS));
-}
-function clonePeers(peers) {
-    return Object.fromEntries(Object.entries(peers).map(([npub, peer]) => [npub, {
-            last_authenticated_at_ms: peer.last_authenticated_at_ms,
-            endpoints: peer.endpoints.map((endpoint) => ({ ...endpoint })),
-        }]));
 }
 function compareEndpoints(left, right) {
     return right.last_authenticated_at_ms - left.last_authenticated_at_ms
@@ -173,7 +183,7 @@ function parseIpv4SocketAddr(addr) {
     const separator = addr.lastIndexOf(":");
     if (separator <= 0 || addr.indexOf(":") !== separator)
         return undefined;
-    const port = parseReusablePort(addr.slice(separator + 1));
+    const port = parseUintInRange(addr.slice(separator + 1), 1, 65_535);
     if (port === undefined)
         return undefined;
     const octetStrings = addr.slice(0, separator).split(".");
@@ -195,7 +205,7 @@ function parseIpv6SocketAddr(addr) {
     const closingBracket = addr.indexOf("]");
     if (closingBracket <= 1 || addr[closingBracket + 1] !== ":")
         return undefined;
-    const port = parseReusablePort(addr.slice(closingBracket + 2));
+    const port = parseUintInRange(addr.slice(closingBracket + 2), 1, 65_535);
     if (port === undefined)
         return undefined;
     const hostAndScope = addr.slice(1, closingBracket);
@@ -205,7 +215,7 @@ function parseIpv6SocketAddr(addr) {
     const host = scopeSeparator < 0 ? hostAndScope : hostAndScope.slice(0, scopeSeparator);
     const scope = scopeSeparator < 0
         ? 0
-        : parseIpv6Scope(hostAndScope.slice(scopeSeparator + 1));
+        : parseUintInRange(hostAndScope.slice(scopeSeparator + 1), 0, 0xffff_ffff);
     if (scope === undefined)
         return undefined;
     let normalizedHost;
@@ -224,21 +234,11 @@ function parseIpv6SocketAddr(addr) {
     const canonical = `[${normalizedHost}${normalizedScope}]:${port}`;
     return { canonical, key: canonical };
 }
-function parseReusablePort(value) {
+function parseUintInRange(value, min, max) {
     if (!/^[0-9]+$/.test(value))
         return undefined;
-    const port = Number(value);
-    return Number.isSafeInteger(port) && port > 0 && port <= 65_535
-        ? port
-        : undefined;
-}
-function parseIpv6Scope(value) {
-    if (!/^[0-9]+$/.test(value))
-        return undefined;
-    const scope = Number(value);
-    return Number.isSafeInteger(scope) && scope >= 0 && scope <= 0xffff_ffff
-        ? scope
-        : undefined;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : undefined;
 }
 function requireRecord(value, label) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -285,4 +285,3 @@ function requireNonEmptyString(value, label) {
         throw new Error(`${label} must not be empty`);
     return stringValue;
 }
-//# sourceMappingURL=recentPeers.js.map

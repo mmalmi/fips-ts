@@ -25,7 +25,7 @@ async function startRouter(fixture: typeof fixtures[number], identity: FipsIdent
   reserved.bind(0, "127.0.0.1");
   await once(reserved, "listening");
   const port = reserved.address().port;
-  await new Promise<void>(resolve => reserved.close(() => resolve()));
+  await new Promise<void>(resolve => { reserved.close(() => resolve()); });
   const dir = mkdtempSync(join(tmpdir(), "fips-strict-router-"));
   const ready = join(dir, "ready"), stop = join(dir, "stop"), config = join(dir, "config.json");
   const control = join(dir, "control.sock");
@@ -123,8 +123,10 @@ enabled.each(cases.length ? cases : [["unconfigured", undefined!] as const])(
       expect(replies).toEqual([1, 2]);
     } catch (error) {
       console.log(JSON.stringify({ packets: transports.map(transport => transport.packets), diagnostics }));
-      for (const router of routers) for (const command of ["show_peers", "show_bloom", "show_tree"]) {
-        console.log(JSON.stringify({ command, data: await router.query(command).catch(String) }));
+      for (const router of routers) {
+        for (const command of ["show_peers", "show_bloom", "show_tree"]) {
+          console.log(JSON.stringify({ command, data: await router.query(command).catch(String) }));
+        }
       }
       throw error;
     } finally {

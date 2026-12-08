@@ -33,4 +33,3 @@ export declare class MemoryTransport implements Transport {
     send(addr: TransportAddress, packet: Uint8Array): Promise<void>;
     close(addr: TransportAddress): Promise<void>;
 }
-//# sourceMappingURL=MemoryTransport.d.ts.map

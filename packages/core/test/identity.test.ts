@@ -15,6 +15,8 @@ import {
   fromHex,
   generateIdentity,
   identityFromSecretKey,
+  npubFromHex,
+  npubToHex,
   signSchnorr,
   toHex,
   verifySchnorr,
@@ -84,6 +86,11 @@ describe("Identity (ported from fips-identity::tests)", () => {
     const flipped = valid.slice(0, idx) + sub + valid.slice(idx + 1);
     expect(flipped).not.toBe(valid);
     expect(() => decodeNpub(flipped)).toThrow();
+    // BIP-173 accepts all-uppercase but rejects mixed case, bad chars, and bad length.
+    expect(toHex(decodeNpub(valid.toUpperCase()))).toBe(toHex(id.xOnlyPubkey));
+    expect(() => decodeNpub(valid.slice(0, 6).toUpperCase() + valid.slice(6))).toThrow();
+    expect(() => decodeNpub("npub1b")).toThrow();
+    expect(npubToHex(npubFromHex(toHex(id.xOnlyPubkey)))).toBe(toHex(id.xOnlyPubkey));
   });
 
   it("test_identity_from_secret_bytes: same secret bytes produce the same NodeAddr", async () => {

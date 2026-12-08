@@ -10,10 +10,12 @@ export declare class TreeState {
     private cachedCoords;
     private cachedAnnounce?;
     private readonly peers;
+    private _version;
     constructor(identity: FipsIdentity);
     get coords(): NodeAddr[];
     get root(): NodeAddr;
     get parentNodeAddr(): NodeAddr;
+    get version(): number;
     announce(): TreeAnnounce;
     updatePeer(peerNodeAddr: NodeAddr, announce: TreeAnnounce, peerNodeHex?: string): boolean;
     removePeer(peerNodeAddr: NodeAddr, peerNodeHex?: string): boolean;
@@ -24,4 +26,3 @@ export declare class TreeState {
     private selfEntry;
 }
 export declare function treeDistance(a: NodeAddr[], b: NodeAddr[]): number;
-//# sourceMappingURL=TreeState.d.ts.map

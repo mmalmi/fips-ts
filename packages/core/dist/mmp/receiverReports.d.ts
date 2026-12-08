@@ -27,8 +27,8 @@ export declare class ReceiverReports {
         bytes: number;
         ceFlag?: boolean;
     }, nowMs: number, currentEpoch?: boolean): void;
+    recordPacket(counter: bigint, timestamp: number, bytes: number, nowMs: number, ceFlag?: boolean, currentEpoch?: boolean): void;
     build(nowMs: number): Uint8Array | undefined;
     private finishBurst;
     private transitTrend;
 }
-//# sourceMappingURL=receiverReports.d.ts.map

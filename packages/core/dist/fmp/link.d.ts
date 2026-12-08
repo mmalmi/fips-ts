@@ -12,7 +12,7 @@
  *   - enforce replay window on the receive side
  */
 import type { FipsIdentity } from "../identity/index.js";
-import { FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2 } from "./wire.js";
+import { FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2, type FmpEstablished } from "./wire.js";
 export type FmpRole = "initiator" | "responder";
 export interface FmpLinkInit {
     identity: FipsIdentity;
@@ -61,10 +61,15 @@ export declare class FmpLink {
         msgType: number;
         payload: Uint8Array;
     };
+    /** Internal hot-path decrypt when the caller already parsed the outer frame. */
+    decryptParsed(est: FmpEstablished & {
+        aad: Uint8Array;
+    }): {
+        msgType: number;
+        payload: Uint8Array;
+    };
     /** Report on this authenticated key/counter epoch; no timer or RR replies. */
     receiverReportFor(senderReport: Uint8Array): Uint8Array | undefined;
     close(): void;
 }
 export { FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2 };
-export declare function isEqualPubkey(a: Uint8Array, b: Uint8Array): boolean;
-//# sourceMappingURL=link.d.ts.map

@@ -1,4 +1,4 @@
-import type { FipsIdentity, Logger } from "@fips/core";
+import { type FipsIdentity, type Logger } from "@fips/core";
 import { NostrRelayClient, type NostrEvent, type NostrFilter } from "./NostrRelayClient.js";
 export declare const FIPS_ADVERT_KIND = 37195;
 export declare const FIPS_ADVERT_IDENTIFIER = "fips-overlay-v1";
@@ -47,4 +47,3 @@ export declare class NostrPeerDiscovery {
     }): Promise<() => void>;
     private verifyCachedEvent;
 }
-//# sourceMappingURL=NostrPeerDiscovery.d.ts.map

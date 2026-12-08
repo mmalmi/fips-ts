@@ -4,10 +4,14 @@
  * serialization (NIP-01).
  */
 
-import { sha256 } from "@noble/hashes/sha256";
-import { schnorr } from "@noble/curves/secp256k1";
-
-import { toHex, type FipsIdentity } from "@fips/core";
+import {
+  fromHex,
+  sha256,
+  signSchnorr,
+  toHex,
+  verifySchnorr,
+  type FipsIdentity,
+} from "@fips/core";
 
 import type { NostrEvent } from "./NostrRelayClient.js";
 
@@ -38,14 +42,17 @@ export function signEvent(
 ): NostrEvent {
   const pubkey = toHex(identity.xOnlyPubkey);
   const unsigned: UnsignedEvent = { pubkey, ...e };
-  const id = computeEventId(unsigned);
-  const sig = toHex(schnorr.sign(id, identity.secretKey));
+  const idBytes = sha256(serializeForId(unsigned));
+  const id = toHex(idBytes);
+  const sig = toHex(signSchnorr(identity, idBytes));
   return { id, sig, ...unsigned };
 }
 
 export function verifyEventSignature(sig: string, id: string, pubkey: string): boolean {
   try {
-    return schnorr.verify(sig, id, pubkey);
+    const idBytes = fromHex(id);
+    if (idBytes.length !== 32) return false;
+    return verifySchnorr(fromHex(sig), idBytes, fromHex(pubkey));
   } catch {
     return false;
   }

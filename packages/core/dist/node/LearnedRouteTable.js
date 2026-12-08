@@ -57,6 +57,9 @@ export class LearnedRouteTable {
         }
         this.routes.set(destination, routes);
     }
+    get hasAny() {
+        return this.routes.size > 0;
+    }
     pathMtu(destination, nextHop, nowMs) {
         const route = this.routes.get(destination)?.find((candidate) => candidate.nextHop === nextHop);
         return route && (route.pathMtuExpiresAtMs ?? 0) > nowMs ? route.pathMtu : undefined;
@@ -157,4 +160,3 @@ function compareRoutes(left, right) {
 function clamp(value, minimum, maximum) {
     return Math.min(maximum, Math.max(minimum, value));
 }
-//# sourceMappingURL=LearnedRouteTable.js.map

@@ -23,6 +23,7 @@ export class TreeState {
   private cachedCoords: NodeAddr[];
   private cachedAnnounce?: TreeAnnounce;
   private readonly peers = new Map<string, PeerTreeState>();
+  private _version = 0;
 
   constructor(private readonly identity: FipsIdentity) {
     this.parent = identity.nodeAddr;
@@ -40,6 +41,10 @@ export class TreeState {
 
   get parentNodeAddr(): NodeAddr {
     return this.parent;
+  }
+
+  get version(): number {
+    return this._version;
   }
 
   announce(): TreeAnnounce {
@@ -61,16 +66,19 @@ export class TreeState {
       ancestry: announce.ancestry,
       coords: announce.ancestry.map((entry) => entry.nodeAddr),
     });
+    this._version++;
     return this.evaluateParent();
   }
 
   removePeer(peerNodeAddr: NodeAddr, peerNodeHex = nodeAddrToHex(peerNodeAddr)): boolean {
     const removed = this.peers.delete(peerNodeHex);
+    if (removed) this._version++;
     return removed ? this.evaluateParent() : false;
   }
 
   reset(): void {
     this.peers.clear();
+    this._version++;
     this.evaluateParent();
   }
 

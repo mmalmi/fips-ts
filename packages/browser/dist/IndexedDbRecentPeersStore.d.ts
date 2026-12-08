@@ -15,6 +15,5 @@ export declare class IndexedDbRecentPeersStore implements RecentPeersStore {
     load(localNpub: string, scope: string): Promise<RecentPeers>;
     save(recentPeers: RecentPeers): Promise<void>;
     clear(localNpub: string, scope: string): Promise<void>;
-    private openDb;
+    private run;
 }
-//# sourceMappingURL=IndexedDbRecentPeersStore.d.ts.map

@@ -12,7 +12,7 @@
  * Inner plaintext (after AEAD decrypt):
  *   4 byte timestamp + 1 byte msg_type + 1 byte inner_flags + payload
  */
-import { BinaryReader } from "../codec/binary.js";
+import { decodeCommonPrefix, encodeCommonPrefix, type FmpCommonPrefix } from "../fmp/wire.js";
 export declare const FSP_VERSION = 0;
 export declare const FSP_PHASE_ESTABLISHED = 0;
 export declare const FSP_PHASE_MSG1 = 1;
@@ -36,14 +36,9 @@ export declare const FSP_MSG_COORDS_WARMUP = 20;
 export declare const FSP_MSG_ENDPOINT_DATA = 21;
 export declare const FSP_MSG_TRAVERSAL_OFFER = 22;
 export declare const FSP_MSG_TRAVERSAL_ANSWER = 23;
-export interface FspCommonPrefix {
-    version: number;
-    phase: number;
-    flags: number;
-    payloadLen: number;
-}
-export declare function encodeFspCommonPrefix(p: FspCommonPrefix): Uint8Array;
-export declare function decodeFspCommonPrefix(r: BinaryReader): FspCommonPrefix;
+export type FspCommonPrefix = FmpCommonPrefix;
+export declare const encodeFspCommonPrefix: typeof encodeCommonPrefix;
+export declare const decodeFspCommonPrefix: typeof decodeCommonPrefix;
 /** Rust carries adjacent established FSP records directly when this flag is set. */
 export declare function isDirectFspEstablished(buf: Uint8Array): boolean;
 export interface FspHandshakeFrame {
@@ -91,4 +86,3 @@ export interface DataPacket {
 export declare function encodeDataPacket(p: DataPacket): Uint8Array;
 export declare function decodeDataPacket(buf: Uint8Array): DataPacket;
 export declare function peekFspPhase(buf: Uint8Array): number;
-//# sourceMappingURL=wire.d.ts.map

@@ -18,4 +18,3 @@ export declare class FspExtensions {
     receive(data: ExtensionDatagram, send: SendExtension): Promise<boolean>;
 }
 export {};
-//# sourceMappingURL=extensions.d.ts.map

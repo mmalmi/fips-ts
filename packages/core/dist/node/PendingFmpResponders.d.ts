@@ -10,4 +10,3 @@ export declare class PendingFmpResponders {
     take(peer: AdjacentPeer): FmpLink | undefined;
     set(peer: AdjacentPeer, link: FmpLink): void;
 }
-//# sourceMappingURL=PendingFmpResponders.d.ts.map

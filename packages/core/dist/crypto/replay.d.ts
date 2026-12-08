@@ -18,4 +18,3 @@ export declare class ReplayWindow {
     /** Forget all state. */
     reset(): void;
 }
-//# sourceMappingURL=replay.d.ts.map

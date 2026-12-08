@@ -1,4 +1,4 @@
-import type { DiscoveredPeer } from "@fips/core";
+import { putBounded, type DiscoveredPeer } from "@fips/core";
 
 interface AutoConnectCandidate {
   peer: DiscoveredPeer;
@@ -105,12 +105,7 @@ export class WebRtcAutoConnectPolicy {
     let failures = this.failureStreaks.get(remote) ?? 0;
     if (attributable) {
       failures += 1;
-      this.failureStreaks.delete(remote);
-      if (this.failureStreaks.size >= MAX_FAILURE_STREAKS) {
-        const oldest = this.failureStreaks.keys().next().value as string | undefined;
-        if (oldest !== undefined) this.failureStreaks.delete(oldest);
-      }
-      this.failureStreaks.set(remote, failures);
+      putBounded(this.failureStreaks, remote, failures, MAX_FAILURE_STREAKS);
     }
     const cooldownMs = this.isPreferred(remote)
       ? Math.min(PREFERRED_FAILURE_COOLDOWN_MS * 2 ** Math.max(0, Math.min(failures - 1, 16)), PREFERRED_MAX_COOLDOWN_MS)

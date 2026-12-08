@@ -1,5 +1,4 @@
-import { toHex, type DiscoveredPeer } from "@fips/core";
-import { randomBytes } from "@noble/hashes/utils";
+import { randomBytes, toHex, type DiscoveredPeer } from "@fips/core";
 
 import type { NostrEvent } from "./NostrRelayClient.js";
 import {
@@ -97,51 +96,6 @@ export function waitForIceGatheringComplete(
   });
 }
 
-const MAX_QUEUED_EVENTS = 256;
-
-export class AsyncEventStream<T> implements AsyncIterable<T> {
-  private readonly values: T[] = [];
-  private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];
-  private closed = false;
-
-  push(value: T): void {
-    if (this.closed) return;
-    const waiter = this.waiters.shift();
-    if (waiter) {
-      waiter({ done: false, value });
-    } else {
-      if (this.values.length >= MAX_QUEUED_EVENTS) this.values.shift();
-      this.values.push(value);
-    }
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.values.length = 0;
-    for (const waiter of this.waiters.splice(0)) {
-      waiter({ done: true, value: undefined });
-    }
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: () => {
-        const value = this.values.shift();
-        if (value !== undefined) return Promise.resolve({ done: false, value });
-        if (this.closed) return Promise.resolve({ done: true, value: undefined });
-        return new Promise<IteratorResult<T>>((resolve) => {
-          this.waiters.push(resolve);
-        });
-      },
-    };
-  }
-}
-
-export async function* emptyAsyncIterable<T>(): AsyncIterable<T> {
-  return;
-}
-
 export function cloneDiscoveredPeer(peer: DiscoveredPeer): DiscoveredPeer {
   return {
     remoteAddr: { ...peer.remoteAddr },
@@ -177,13 +131,4 @@ export interface AdvertWaiter {
   timer: ReturnType<typeof setTimeout>;
   signal?: AbortSignal;
   onAbort?: () => void;
-}
-
-export function storeBoundedId(set: Set<string>, key: string, maxEntries: number): void {
-  set.delete(key);
-  if (set.size >= maxEntries) {
-    const oldest = set.values().next().value as string | undefined;
-    if (oldest !== undefined) set.delete(oldest);
-  }
-  set.add(key);
 }

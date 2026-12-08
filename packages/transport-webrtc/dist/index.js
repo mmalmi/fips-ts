@@ -5,4 +5,3 @@ export { NostrPeerDiscovery, FIPS_ADVERT_KIND, FIPS_ADVERT_D_TAG, FIPS_DEFAULT_D
 export { NostrRelayClient, } from "./NostrRelayClient.js";
 export { signEvent, verifyEvent, computeEventId, serializeForId, } from "./nostrEvent.js";
 export { validateWebRtcSignal, SignalValidationError, } from "./WebRtcSignal.js";
-//# sourceMappingURL=index.js.map

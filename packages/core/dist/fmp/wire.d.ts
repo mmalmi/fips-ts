@@ -35,6 +35,7 @@ export interface FmpCommonPrefix {
     flags: number;
     payloadLen: number;
 }
+export declare function writeCommonPrefix(buf: Uint8Array, p: FmpCommonPrefix): void;
 export declare function encodeCommonPrefix(p: FmpCommonPrefix): Uint8Array;
 export declare function decodeCommonPrefix(r: BinaryReader): FmpCommonPrefix;
 export interface FmpMsg1 {
@@ -75,4 +76,3 @@ export interface FmpInnerPacket {
 export declare function encodeFmpInner(p: FmpInnerPacket): Uint8Array;
 export declare function decodeFmpInner(buf: Uint8Array): FmpInnerPacket;
 export declare function peekFmpPhase(buf: Uint8Array): number;
-//# sourceMappingURL=wire.d.ts.map

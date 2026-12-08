@@ -1,8 +1,8 @@
 const MAX_TRANSIT_SAMPLES = 32;
 /** Receiver-side MMP measurements shared by FMP links and FSP sessions. */
 export class ReceiverReports {
-    packets = 0n;
-    bytes = 0n;
+    packets = 0;
+    bytes = 0;
     highest = 0n;
     expected;
     intervalPackets = 0;
@@ -32,34 +32,37 @@ export class ReceiverReports {
         this.sampleHead = this.sampleCount = this.lastTransit = 0;
     }
     record(received, nowMs, currentEpoch = true) {
+        this.recordPacket(received.counter, received.timestamp, received.bytes, nowMs, received.ceFlag ?? false, currentEpoch);
+    }
+    recordPacket(counter, timestamp, bytes, nowMs, ceFlag = false, currentEpoch = true) {
         this.packets++;
-        this.bytes += BigInt(received.bytes);
+        this.bytes += bytes;
         // Delayed old keys remain readable, but their counters and timestamps
         // cannot describe the new epoch. Keep only lifetime totals for them.
         if (!currentEpoch)
             return;
         this.intervalPackets = Math.min(this.intervalPackets + 1, 0xffff_ffff);
-        this.intervalBytes = Math.min(this.intervalBytes + received.bytes, 0xffff_ffff);
-        if (received.ceFlag)
+        this.intervalBytes = Math.min(this.intervalBytes + bytes, 0xffff_ffff);
+        if (ceFlag)
             this.ecnCe = Math.min(this.ecnCe + 1, 0xffff_ffff);
-        if (received.counter < this.highest)
+        if (counter < this.highest)
             this.reordered = (this.reordered + 1) >>> 0;
         else
-            this.highest = received.counter;
-        if (this.expected !== undefined && received.counter > this.expected) {
+            this.highest = counter;
+        if (this.expected !== undefined && counter > this.expected) {
             if (this.burst === 0)
                 this.bursts++;
-            this.burst = Math.min(this.burst + Number(received.counter - this.expected), 0xffff);
+            this.burst = Math.min(this.burst + Number(counter - this.expected), 0xffff);
         }
-        else {
+        else if (this.burst !== 0) {
             this.finishBurst();
         }
-        if (this.expected === undefined || received.counter >= this.expected) {
-            this.expected = received.counter + 1n;
+        if (this.expected === undefined || counter >= this.expected) {
+            this.expected = counter + 1n;
         }
         let transit = 0;
         if (this.receivedAt !== undefined) {
-            const sentDeltaMs = (received.timestamp - this.timestamp) | 0;
+            const sentDeltaMs = (timestamp - this.timestamp) | 0;
             const transitDeltaUs = ((nowMs - this.receivedAt) - sentDeltaMs) * 1_000;
             this.jitterUs += (Math.abs(transitDeltaUs) - this.jitterUs) / 16;
             transit = this.lastTransit + transitDeltaUs / 1_000;
@@ -72,7 +75,7 @@ export class ReceiverReports {
             this.sampleCount++;
         else
             this.sampleHead = (this.sampleHead + 1) & (MAX_TRANSIT_SAMPLES - 1);
-        this.timestamp = received.timestamp;
+        this.timestamp = timestamp;
         this.receivedAt = nowMs;
     }
     build(nowMs) {
@@ -83,8 +86,8 @@ export class ReceiverReports {
         const view = new DataView(body.buffer);
         const dwell = Math.max(0, Math.floor(nowMs - this.receivedAt));
         view.setBigUint64(2, this.highest, true);
-        view.setBigUint64(10, this.packets, true);
-        view.setBigUint64(18, this.bytes, true);
+        view.setBigUint64(10, BigInt(this.packets), true);
+        view.setBigUint64(18, BigInt(this.bytes), true);
         view.setUint32(26, dwell > 0xffff ? 0 : this.timestamp, true);
         view.setUint16(30, Math.min(dwell, 0xffff), true);
         view.setUint16(32, this.maxBurst, true);
@@ -131,4 +134,3 @@ export class ReceiverReports {
         return Math.trunc(Math.max(-0x8000_0000, Math.min(0x7fff_ffff, slope)));
     }
 }
-//# sourceMappingURL=receiverReports.js.map

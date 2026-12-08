@@ -18,4 +18,3 @@ export declare const encodeSessionAck: (msg: SessionAck) => Uint8Array;
 export declare const decodeSessionAck: (frame: Uint8Array) => SessionAck;
 export declare function encodeSessionMsg3(msg: SessionMsg3): Uint8Array;
 export declare function decodeSessionMsg3(frame: Uint8Array): SessionMsg3;
-//# sourceMappingURL=session.d.ts.map

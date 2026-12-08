@@ -66,4 +66,3 @@ export declare class NostrRelayClient {
     private rejectPendingPublishes;
 }
 export {};
-//# sourceMappingURL=NostrRelayClient.d.ts.map

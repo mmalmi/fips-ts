@@ -24,7 +24,7 @@ export class LoopbackUdp implements Transport {
   async stop() {
     const socket = this.socket;
     this.socket = undefined;
-    if (socket) await new Promise<void>(resolve => socket.close(() => resolve()));
+    if (socket) await new Promise<void>(resolve => { socket.close(() => resolve()); });
   }
   async connect(address: TransportAddress) {
     if (address.addr !== this.key || !this.socket) throw new Error("unknown fixture peer");
@@ -32,7 +32,11 @@ export class LoopbackUdp implements Transport {
   async send(address: TransportAddress, packet: Uint8Array) {
     await this.connect(address);
     this.packets.sent++;
-    await new Promise<void>((resolve, reject) => this.socket!.send(packet, this.port, "127.0.0.1",
-      error => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) => {
+      this.socket!.send(packet, this.port, "127.0.0.1", error => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
   }
 }

@@ -36,6 +36,7 @@ import {
   NOISE_IK_MSG2_LEN,
   parseFmpEstablished,
   writeFmpEstablishedHeader,
+  type FmpEstablished,
 } from "./wire.js";
 
 export type FmpRole = "initiator" | "responder";
@@ -229,38 +230,47 @@ export class FmpLink {
   }
 
   decryptIncoming(packet: Uint8Array): { msgType: number; payload: Uint8Array } {
+    return this.decryptParsed(parseFmpEstablished(packet));
+  }
+
+  /** Internal hot-path decrypt when the caller already parsed the outer frame. */
+  decryptParsed(
+    est: FmpEstablished & { aad: Uint8Array },
+  ): { msgType: number; payload: Uint8Array } {
     if (this.state !== "established" || !this.rx) {
       throw new Error("FMP link not established");
     }
-    const est = parseFmpEstablished(packet);
     if (est.receiverIdx !== this.localSessionIdx) {
       throw new Error("FMP Established receiver_idx mismatch");
     }
     if (!this.rxReplay.check(est.counter)) {
       throw new Error("FMP replay/duplicate counter");
     }
-    const decoded = aeadOpenExtract(
+    let timestamp = 0;
+    let msgType = 0;
+    let payload: Uint8Array | undefined;
+    aeadOpenExtract(
       this.rx.getKey(),
       est.counter,
       est.ciphertext,
       est.aad,
       (plaintext) => {
-        if (plaintext.length < 5) return { tooShort: true as const };
-        return {
-          tooShort: false as const,
-          timestamp: readU32le(plaintext, 0),
-          msgType: plaintext[4]!,
-          payload: plaintext.slice(5),
-        };
+        if (plaintext.length < 5) return;
+        timestamp = readU32le(plaintext, 0);
+        msgType = plaintext[4]!;
+        payload = plaintext.slice(5);
       },
     );
     this.rxReplay.accept(est.counter);
-    if (decoded.tooShort) throw new Error("FMP inner packet too short");
-    this.receiverReports.record({
-      counter: est.counter, timestamp: decoded.timestamp, bytes: packet.length,
-      ceFlag: (est.flags & 0x02) !== 0,
-    }, performance.now());
-    return { msgType: decoded.msgType, payload: decoded.payload };
+    if (!payload) throw new Error("FMP inner packet too short");
+    this.receiverReports.recordPacket(
+      est.counter,
+      timestamp,
+      est.aad.length + est.ciphertext.length,
+      performance.now(),
+      (est.flags & 0x02) !== 0,
+    );
+    return { msgType, payload };
   }
 
   /** Report on this authenticated key/counter epoch; no timer or RR replies. */
@@ -275,7 +285,3 @@ export class FmpLink {
 }
 
 export { FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2 };
-
-export function isEqualPubkey(a: Uint8Array, b: Uint8Array): boolean {
-  return bytesEqual(a, b);
-}

@@ -46,4 +46,3 @@ export declare function peerNodeAddr(peer: AdjacentPeer): NodeAddr;
 export declare function peerNodeKey(peer: AdjacentPeer): string;
 export declare function peerEvent(peer: AdjacentPeer, state: PeerEvent["state"]): PeerEvent;
 export declare function pruneDrainingResponderLinks(peer: AdjacentPeer, nowMs: number): void;
-//# sourceMappingURL=PeerState.d.ts.map

@@ -72,4 +72,3 @@ export declare function parseSessionDatagramPayload(buf: Uint8Array): SessionDat
 export declare function decodeSessionDatagramPayload(buf: Uint8Array): SessionDatagram;
 /** Decrement TTL; returns false if it can no longer be forwarded. */
 export declare function decrementTtl(d: SessionDatagram): boolean;
-//# sourceMappingURL=link.d.ts.map

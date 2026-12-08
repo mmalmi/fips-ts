@@ -20,4 +20,3 @@ export declare function sendPendingOffer(dial: PendingDial, pending: ReadonlyMap
 export declare function cancelOfferRetry(dial: PendingDial): void;
 export declare function retryOffersAfterRestart(remote: string, pending: ReadonlyMap<string, PendingDial>, send: SendSignal, logger: Logger): void;
 export {};
-//# sourceMappingURL=WebRtcDial.d.ts.map

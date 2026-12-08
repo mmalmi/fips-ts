@@ -77,4 +77,3 @@ function encodeCoords(writer, coords) {
         writer.bytes(coord);
     }
 }
-//# sourceMappingURL=discovery.js.map

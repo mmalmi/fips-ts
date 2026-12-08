@@ -31,4 +31,3 @@ export declare class BinaryReader {
     get position(): number;
     get remaining(): number;
 }
-//# sourceMappingURL=binary.d.ts.map

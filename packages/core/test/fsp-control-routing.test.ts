@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toHex } from "../src/codec/hex.js";
 import { FspSession } from "../src/fsp/session.js";
-import { FspReceiverReports } from "../src/fsp/receiverReports.js";
+import { ReceiverReports } from "../src/mmp/receiverReports.js";
 import { identityFromSecretKey } from "../src/identity/index.js";
 import { FspSessionManager } from "../src/node/FspSessionManager.js";
 import { LearnedRouteTable } from "../src/node/LearnedRouteTable.js";
@@ -64,7 +64,7 @@ async function harness(legacy = false) {
   await receive(legacy ? encodeSessionSetup({ ...decodeSessionSetup(setup), flags: 4 }) : setup);
   await receive(initiator.handleSessionAck(acknowledgement!, random));
   const session = (manager as unknown as { sessions: Map<string, {
-    routeWarmup?: { peer: AdjacentPeer; remaining: number }; receiverReports?: FspReceiverReports;
+    routeWarmup?: { peer: AdjacentPeer; remaining: number }; receiverReports?: ReceiverReports;
   }> }).sessions.get(toHex(remote.nodeAddr))!;
   const routeSnapshot = () => (routeTable as unknown as { routes: Map<string, object[]> })
     .routes.get(toHex(remote.nodeAddr))?.map(route => ({ ...route }));

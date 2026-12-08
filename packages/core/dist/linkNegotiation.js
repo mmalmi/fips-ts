@@ -41,4 +41,3 @@ export function decodeLinkNegotiationMessage(payload) {
     }
     return message;
 }
-//# sourceMappingURL=linkNegotiation.js.map

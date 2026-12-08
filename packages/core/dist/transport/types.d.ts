@@ -74,4 +74,19 @@ export interface Logger {
     error(...args: unknown[]): void;
 }
 export declare const noopLogger: Logger;
-//# sourceMappingURL=types.d.ts.map
+/** Bounded single-consumer async queue shared by transport discovery streams. */
+export declare class AsyncEventStream<T> implements AsyncIterable<T> {
+    private readonly maxValues;
+    private readonly values;
+    private readonly waiters;
+    private closed;
+    constructor(maxValues?: number);
+    push(value: T): void;
+    close(): void;
+    [Symbol.asyncIterator](): AsyncIterator<T>;
+}
+export declare function emptyAsyncIterable<T>(): AsyncIterable<T>;
+/** Insert or refresh a Map entry while bounding total size by oldest insertion order. */
+export declare function putBounded<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void;
+/** Insert or refresh a Set member while bounding total size by oldest insertion order. */
+export declare function addBounded<K>(set: Set<K>, key: K, maxEntries: number): void;

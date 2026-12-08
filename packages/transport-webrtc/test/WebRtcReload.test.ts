@@ -94,6 +94,7 @@ it.each([
   const errors: unknown[] = []
   const recoveryPhases: string[] = []
   let gapArmed = false
+  let oldSessionStopped = false
   let gapUntil: number | undefined
   const offerWrites: { from: string; to: string; signal: LinkNegotiationMessage; at: number; succeeded: boolean }[] = []
   const offerReads: { from: string; to: string; signal: LinkNegotiationMessage; at: number }[] = []
@@ -104,29 +105,40 @@ it.each([
       relays: [relay.url], relayClients: [relay as unknown as NostrRelayClient],
       autoConnect: true, advertiseOnNostr: true, acceptConnections: true, stunServers: [],
     })
-    if (seedReconnectDelay) {
+    if (seedReconnectDelay || (restarted === 1 && !originIdentity && !resolutionDelay && identity === identities[0])) {
       const start = transport.start.bind(transport)
+      let heldInitialOffer = false
       vi.spyOn(transport, 'start').mockImplementation(context => start({
         ...context,
         sendLinkNegotiation: async (to, signal) => {
-          if (!gapArmed || signal.kind !== 'offer') {
+          if (seedReconnectDelay) {
+            if (!gapArmed || signal.kind !== 'offer') {
+              await context.sendLinkNegotiation!(to, signal)
+              return
+            }
+            gapUntil ??= Date.now() + seedReconnectDelay
+            const write = { from: toHex(identity.publicKey), to, signal, at: Date.now(), succeeded: false }
+            offerWrites.push(write)
             await context.sendLinkNegotiation!(to, signal)
+            write.succeeded = true
             return
           }
-          gapUntil ??= Date.now() + seedReconnectDelay
-          const write = { from: toHex(identity.publicKey), to, signal, at: Date.now(), succeeded: false }
-          offerWrites.push(write)
           await context.sendLinkNegotiation!(to, signal)
-          write.succeeded = true
+          if (signal.kind === 'offer' && oldSessionStopped && !heldInitialOffer) {
+            heldInitialOffer = true
+            await new Promise<void>(done => { setTimeout(done, 1) })
+          }
         },
       }))
-      const receive = transport.handleLinkNegotiation.bind(transport)
-      vi.spyOn(transport, 'handleLinkNegotiation').mockImplementation(async (from, signal) => {
-        if (gapArmed && signal.kind === 'offer') {
-          offerReads.push({ from, to: toHex(identity.publicKey), signal, at: Date.now() })
-        }
-        await receive(from, signal)
-      })
+      if (seedReconnectDelay) {
+        const receive = transport.handleLinkNegotiation.bind(transport)
+        vi.spyOn(transport, 'handleLinkNegotiation').mockImplementation(async (from, signal) => {
+          if (gapArmed && signal.kind === 'offer') {
+            offerReads.push({ from, to: toHex(identity.publicKey), signal, at: Date.now() })
+          }
+          await receive(from, signal)
+        })
+      }
     }
     const node = new FipsNode({ identity, transports: [new SeedCarrier(network), transport],
       forwarding: !departingOrigin, routingMode: 'reply_learned' })
@@ -192,6 +204,7 @@ it.each([
     const oldKeys = old.fsp
     if (origin) await origin.node.stop()
     await peers[restarted]!.node.stop()
+    oldSessionStopped = true
     // Losing the direct carrier alone is not evidence of a process restart.
     expect(oldKeys.state).toBe('established')
     peers[restarted] = makePeer(identities[restarted]!)

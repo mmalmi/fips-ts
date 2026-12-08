@@ -2,10 +2,11 @@ import { type NodeAddr } from "../nodeaddr/index.js";
 import type { Transport, TransportAddress } from "../transport/types.js";
 import { peerNodeKey, type AdjacentPeer } from "./PeerState.js";
 export { peerNodeKey };
+/** Shared resolved Promise used to skip redundant Promise/catch allocations on sync hot paths. */
+export declare const RESOLVED_VOID: Promise<void>;
 export declare function frameCapacity(peer: AdjacentPeer): number;
 /** Keep a newer narrow link from hiding a usable carrier to the same identity. */
 export declare function selectCarrier(preferred: AdjacentPeer | undefined, peers: Iterable<AdjacentPeer>, excludedPeer: AdjacentPeer | undefined, minMtu: number): AdjacentPeer | undefined;
-export declare function delay(milliseconds: number): Promise<void>;
 export declare function discoveryPublicKey(discovered: {
     publicKey?: Uint8Array;
     remoteAddr: TransportAddress;
@@ -32,4 +33,3 @@ interface ResolvedTransportIdentity {
 }
 /** Resolve signed transport discovery without opening its physical carrier. */
 export declare function resolveTransportIdentity(transports: Transport[], destNodeAddr: NodeAddr, abort: AbortController, isStarted: () => boolean): Promise<ResolvedTransportIdentity>;
-//# sourceMappingURL=routingHelpers.d.ts.map

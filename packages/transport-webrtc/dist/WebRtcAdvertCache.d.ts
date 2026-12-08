@@ -19,4 +19,3 @@ export declare class WebRtcAdvertCache {
     prune(nowMs: number): void;
     private evict;
 }
-//# sourceMappingURL=WebRtcAdvertCache.d.ts.map

@@ -8,4 +8,3 @@ export function bytesEqual(a, b) {
     }
     return true;
 }
-//# sourceMappingURL=hex.js.map

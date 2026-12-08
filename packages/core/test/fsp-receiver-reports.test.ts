@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { FspReceiverReports } from "../src/fsp/receiverReports.js";
+import { ReceiverReports } from "../src/mmp/receiverReports.js";
 import { FspSession } from "../src/fsp/session.js";
 import { decodeFspEstablished, FSP_MSG_DATA, FSP_MSG_RECEIVER_REPORT } from "../src/fsp/wire.js";
 import { identityFromSecretKey } from "../src/identity/index.js";
@@ -11,7 +11,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("FSP receiver reports", () => {
   it("encodes Rust's 66-byte body with lifetime, interval, gap and reordered counts", () => {
-    const receiver = new FspReceiverReports();
+    const receiver = new ReceiverReports();
     receiver.record({ counter: 0n, timestamp: 100, bytes: 20 }, 1_000);
     receiver.record({ counter: 3n, timestamp: 200, bytes: 30 }, 1_100);
     receiver.record({ counter: 1n, timestamp: 150, bytes: 40 }, 1_150);
@@ -42,7 +42,7 @@ describe("FSP receiver reports", () => {
   });
 
   it("preserves lifetime totals through rekey without mixing old counters or timestamps", () => {
-    const receiver = new FspReceiverReports();
+    const receiver = new ReceiverReports();
     receiver.record({ counter: 1n << 60n, timestamp: 99_000, bytes: 40 }, 1);
     receiver.build(2);
     receiver.resetEpoch();
@@ -59,7 +59,7 @@ describe("FSP receiver reports", () => {
   });
 
   it("handles timestamp wrap and marks an expired RTT echo unusable", () => {
-    const receiver = new FspReceiverReports();
+    const receiver = new ReceiverReports();
     receiver.record({ counter: 0n, timestamp: 0xffff_fffa, bytes: 6 }, 100);
     receiver.record({ counter: 1n, timestamp: 4, bytes: 6 }, 110);
     const view = new DataView(receiver.build(70_000)!.buffer);

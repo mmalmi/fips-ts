@@ -61,4 +61,3 @@ function isJsonObject(payload) {
     }
     return first === 0x7b;
 }
-//# sourceMappingURL=extensions.js.map

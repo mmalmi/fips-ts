@@ -1,4 +1,5 @@
 import { exportIdentity, generateIdentity, importIdentity, } from "@fips/core";
+import { idbRequest, withIdbStore } from "./idb.js";
 const STORE_NAME = "fips-identity";
 const KEY_NAME = "default";
 export class IndexedDbIdentityStore {
@@ -8,101 +9,27 @@ export class IndexedDbIdentityStore {
     }
     async getOrCreateIdentity() {
         const candidate = await generateIdentity();
-        const db = await this.openDb();
-        try {
-            const secretKeyHex = await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, "readwrite");
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.get(KEY_NAME);
-                let selectedSecretKeyHex = exportIdentity(candidate).secretKeyHex;
-                req.onsuccess = () => {
-                    const existing = req.result;
-                    if (existing) {
-                        selectedSecretKeyHex = existing.secretKeyHex;
-                    }
-                    else {
-                        store.put(exportIdentity(candidate), KEY_NAME);
-                    }
-                };
-                req.onerror = () => reject(req.error);
-                tx.oncomplete = () => resolve(selectedSecretKeyHex);
-                tx.onerror = () => reject(tx.error);
-                tx.onabort = () => reject(tx.error ?? new Error("identity transaction aborted"));
-            });
-            return await importIdentity({
-                type: "fips-identity-v1",
-                secretKeyHex,
-            });
-        }
-        finally {
-            db.close();
-        }
+        const secretKeyHex = await this.run("readwrite", async (store) => {
+            const existing = await idbRequest(store.get(KEY_NAME));
+            if (existing)
+                return existing.secretKeyHex;
+            const serialized = exportIdentity(candidate);
+            store.put(serialized, KEY_NAME);
+            return serialized.secretKeyHex;
+        });
+        return importIdentity({ type: "fips-identity-v1", secretKeyHex });
     }
     async importNsec(secretKeyHex) {
-        const id = await importIdentity({
-            type: "fips-identity-v1",
-            secretKeyHex,
-        });
-        await this.save(id);
+        const id = await importIdentity({ type: "fips-identity-v1", secretKeyHex });
+        await this.run("readwrite", (store) => { store.put(exportIdentity(id), KEY_NAME); });
     }
     async exportNsec() {
-        const id = await this.load();
-        if (!id)
+        const data = await this.run("readonly", (store) => idbRequest(store.get(KEY_NAME)));
+        if (!data)
             throw new Error("no identity to export");
-        return exportIdentity(id).secretKeyHex;
+        return exportIdentity(await importIdentity({ type: "fips-identity-v1", secretKeyHex: data.secretKeyHex })).secretKeyHex;
     }
-    openDb() {
-        return new Promise((resolve, reject) => {
-            const req = indexedDB.open(this.dbName, 1);
-            req.onupgradeneeded = () => {
-                const db = req.result;
-                if (!db.objectStoreNames.contains(STORE_NAME)) {
-                    db.createObjectStore(STORE_NAME);
-                }
-            };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-        });
-    }
-    async load() {
-        const db = await this.openDb();
-        try {
-            return await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, "readonly");
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.get(KEY_NAME);
-                req.onsuccess = () => {
-                    const data = req.result;
-                    if (!data) {
-                        resolve(null);
-                        return;
-                    }
-                    void importIdentity({
-                        type: "fips-identity-v1",
-                        secretKeyHex: data.secretKeyHex,
-                    }).then(resolve, reject);
-                };
-                req.onerror = () => reject(req.error);
-            });
-        }
-        finally {
-            db.close();
-        }
-    }
-    async save(id) {
-        const db = await this.openDb();
-        try {
-            await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, "readwrite");
-                const store = tx.objectStore(STORE_NAME);
-                store.put(exportIdentity(id), KEY_NAME);
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
-            });
-        }
-        finally {
-            db.close();
-        }
+    run(mode, fn) {
+        return withIdbStore(this.dbName, STORE_NAME, mode, (db) => { db.createObjectStore(STORE_NAME); }, fn);
     }
 }
-//# sourceMappingURL=IndexedDbIdentityStore.js.map

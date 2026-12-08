@@ -80,4 +80,3 @@ export declare class FipsNode {
     private sendLinkMessage;
     private sendHeartbeats;
 }
-//# sourceMappingURL=FipsNode.d.ts.map

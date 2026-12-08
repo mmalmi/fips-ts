@@ -1,4 +1,5 @@
 import { BinaryReader, BinaryWriter } from "../codec/binary.js";
+import { decodeCommonPrefix, writeCommonPrefix } from "../fmp/wire.js";
 import { FSP_PHASE_MSG1, FSP_PHASE_MSG2, FSP_PHASE_MSG3, FSP_VERSION } from "../fsp/wire.js";
 import type { NodeAddr } from "../nodeaddr/index.js";
 
@@ -66,21 +67,15 @@ function decodeSessionCoordsFrame(frame: Uint8Array, expectedPhase: number): Ses
 }
 
 function encodeSessionHandshakeFrame(phase: number, body: Uint8Array): Uint8Array {
-  const w = new BinaryWriter(4 + body.length);
-  w.u8(((FSP_VERSION & 0xf) << 4) | (phase & 0xf));
-  w.u8(0);
-  w.u16le(body.length);
-  w.bytes(body);
-  return w.toBytes();
+  const out = new Uint8Array(4 + body.length);
+  writeCommonPrefix(out, { version: FSP_VERSION, phase, flags: 0, payloadLen: body.length });
+  out.set(body, 4);
+  return out;
 }
 
 function decodeSessionHandshakeFrame(frame: Uint8Array, expectedPhase: number): Uint8Array {
   const r = new BinaryReader(frame);
-  const versionAndPhase = r.u8();
-  const version = (versionAndPhase >>> 4) & 0xf;
-  const phase = versionAndPhase & 0xf;
-  const flags = r.u8();
-  const payloadLen = r.u16le();
+  const { version, phase, flags, payloadLen } = decodeCommonPrefix(r);
   if (version !== FSP_VERSION) throw new Error("bad FSP version");
   if (phase !== expectedPhase) throw new Error(`expected FSP phase ${expectedPhase}, got ${phase}`);
   if (flags !== 0) throw new Error("FSP handshake flags must be zero");

@@ -87,4 +87,3 @@ export declare function encodeLocalKeyHintRequest(nonce: bigint): Uint8Array;
 export declare function encodeLocalKeyHintResponse(nonce: bigint, pubkey: Uint8Array): Uint8Array;
 export declare function decodeLocalKeyHint(wire: Uint8Array): LocalKeyHint | undefined;
 export declare function validateFipsWebSocketRecord(wire: Uint8Array, maxBytes?: number): void;
-//# sourceMappingURL=WebSocketTransport.d.ts.map

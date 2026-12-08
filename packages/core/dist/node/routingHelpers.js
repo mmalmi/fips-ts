@@ -6,6 +6,8 @@ import { LinkMessageType } from "../protocol/link.js";
 import { encodeExtensionClientOnly, FMP_EXTENSION_CLIENT_ROLE } from "../protocol/extensions.js";
 import { peerNodeKey } from "./PeerState.js";
 export { peerNodeKey };
+/** Shared resolved Promise used to skip redundant Promise/catch allocations on sync hot paths. */
+export const RESOLVED_VOID = Promise.resolve();
 export function frameCapacity(peer) {
     return Math.min(0xffff, peer.transport.maxFrameBytes ?? peer.transport.mtu);
 }
@@ -13,21 +15,22 @@ export function frameCapacity(peer) {
 export function selectCarrier(preferred, peers, excludedPeer, minMtu) {
     if (!preferred)
         return undefined;
-    const usable = (peer) => peer.link.state === "established"
-        && peer.pubkeyHex !== excludedPeer?.pubkeyHex && frameCapacity(peer) >= minMtu;
-    if (usable(preferred))
+    const excludedHex = excludedPeer?.pubkeyHex;
+    if (preferred.link.state === "established"
+        && preferred.pubkeyHex !== excludedHex
+        && frameCapacity(preferred) >= minMtu) {
         return preferred;
+    }
     const nodeHex = peerNodeKey(preferred);
     for (const peer of peers) {
-        if (usable(peer) && peerNodeKey(peer) === nodeHex)
+        if (peer.link.state === "established"
+            && peer.pubkeyHex !== excludedHex
+            && frameCapacity(peer) >= minMtu
+            && peerNodeKey(peer) === nodeHex) {
             return peer;
+        }
     }
     return undefined;
-}
-export function delay(milliseconds) {
-    return new Promise((resolve) => {
-        setTimeout(resolve, milliseconds);
-    });
 }
 export function discoveryPublicKey(discovered) {
     const hinted = discovered.publicKey;
@@ -144,4 +147,3 @@ export async function resolveTransportIdentity(transports, destNodeAddr, abort, 
     }
     return resolved;
 }
-//# sourceMappingURL=routingHelpers.js.map

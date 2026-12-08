@@ -33,4 +33,3 @@ export declare class SymmetricState {
     split(): [CipherState, CipherState];
     cipherHasKey(): boolean;
 }
-//# sourceMappingURL=symmetricState.d.ts.map

@@ -14,4 +14,3 @@ export declare function encodeExtensionCapabilities(kind: 1 | 2, capabilities: n
 export declare function decodeExtensionCapabilities(payload: Uint8Array): ExtensionCapabilities | undefined;
 export declare function encodeExtensionClientOnly(sequence: bigint): Uint8Array;
 export declare function decodeLinkExtension(payload: Uint8Array): LinkExtensionMessage | undefined;
-//# sourceMappingURL=extensions.d.ts.map

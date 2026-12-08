@@ -12,4 +12,3 @@ export declare class DirectFspTransportReassembler {
     private prune;
     private reserveEntry;
 }
-//# sourceMappingURL=directTransport.d.ts.map

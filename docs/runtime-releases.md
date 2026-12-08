@@ -44,10 +44,10 @@ inspection, and packed-import verification are automated in
    - `pnpm test:e2e` Chromium Playwright suite (pass `--skip-e2e` only when
      browser acceptance is run separately).
    - Parallel `pnpm pack` into `--out` plus full archive inspection (exact file
-     set vs workspace `dist/` and `src/`, no unsafe/unexpected paths, valid
-     manifest/entrypoints, all source-map targets present, byte-for-byte member
-     verification), isolated ESM import smoke test of all 6 packed archives
-     together, and `SHA256SUMS.txt` generation.
+     set vs workspace `dist/`, no unsafe/unexpected paths or source maps, valid
+     manifest/entrypoints, byte-for-byte member verification), isolated ESM
+     import smoke test of all 6 packed archives together, and `SHA256SUMS.txt`
+     generation.
 3. **Pack and verify archives only** (when build/tests already ran):
    ```sh
    pnpm release:pack --out /abs/path/to/release-out

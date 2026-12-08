@@ -1,4 +1,4 @@
-import type { DiscoveredPeer } from "@fips/core";
+import { type DiscoveredPeer } from "@fips/core";
 interface AutoConnectCandidate {
     peer: DiscoveredPeer;
     createdAtSeconds: number;
@@ -39,4 +39,3 @@ export declare class WebRtcAutoConnectPolicy {
     private rank;
 }
 export {};
-//# sourceMappingURL=WebRtcAutoConnectPolicy.d.ts.map

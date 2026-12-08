@@ -4,4 +4,3 @@ export declare class FmpReceiverReports extends ReceiverReports {
     private lastReportAt?;
     forSenderReport(payload: Uint8Array, nowMs: number): Uint8Array | undefined;
 }
-//# sourceMappingURL=receiverReports.d.ts.map

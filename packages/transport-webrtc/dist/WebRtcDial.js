@@ -68,4 +68,3 @@ export function retryOffersAfterRestart(remote, pending, send, logger) {
         }
     }
 }
-//# sourceMappingURL=WebRtcDial.js.map

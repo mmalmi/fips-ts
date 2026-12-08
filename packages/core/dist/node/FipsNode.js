@@ -346,11 +346,14 @@ export class FipsNode {
         this.admissionUpdate = update;
         return update;
     }
-    trackSend(task) {
+    async trackSend(task) {
         this.pendingSends.add(task);
-        const done = () => { this.pendingSends.delete(task); };
-        void task.then(done, done);
-        return task;
+        try {
+            await task;
+        }
+        finally {
+            this.pendingSends.delete(task);
+        }
     }
     async consumeDiscovery(transport, generation) {
         try {
@@ -502,16 +505,16 @@ export class FipsNode {
         return value;
     }
     /** Send a service datagram to a target identity (adjacent or routable). */
-    async sendDatagram(args) {
+    sendDatagram(args) {
         if (this.admissionUpdating)
-            throw new Error("FIPS peer policy is updating");
-        await this.trackSend(this.sessionManager.sendDatagram(args));
+            return Promise.reject(new Error("FIPS peer policy is updating"));
+        return this.trackSend(this.sessionManager.sendDatagram(args));
     }
     /** Send app-owned endpoint bytes to a target identity without service ports. */
-    async sendEndpointData(args) {
+    sendEndpointData(args) {
         if (this.admissionUpdating)
-            throw new Error("FIPS peer policy is updating");
-        await this.trackSend(this.sessionManager.sendEndpointData(args));
+            return Promise.reject(new Error("FIPS peer policy is updating"));
+        return this.trackSend(this.sessionManager.sendEndpointData(args));
     }
     on(event, cb) {
         let set = this.listeners.get(event);
@@ -608,20 +611,21 @@ export class FipsNode {
             this.sessionManager.closePeerSessions(peer.pubkeyHex);
         }
     }
-    async sendLinkMessage(peer, msgType, payload) {
-        this.admission.assertPeer(peer.pubkey);
-        if (this.admission.hasBlockedPeers && msgType === LinkMessageType.SessionDatagram) {
-            const datagram = parseSessionDatagramPayload(payload);
-            this.admission.assertNode(datagram.srcAddr);
-            this.admission.assertNode(datagram.destAddr);
+    sendLinkMessage(peer, msgType, payload) {
+        if (this.admission.hasBlockedPeers) {
+            this.admission.assertPeer(peer.pubkey);
+            if (msgType === LinkMessageType.SessionDatagram) {
+                const datagram = parseSessionDatagramPayload(payload);
+                this.admission.assertNode(datagram.srcAddr);
+                this.admission.assertNode(datagram.destAddr);
+            }
+            else if (msgType === LinkMessageType.LookupRequest) {
+                const request = decodeLookupRequest(payload);
+                this.admission.assertNode(request.target);
+                this.admission.assertNode(request.origin);
+            }
         }
-        else if (this.admission.hasBlockedPeers && msgType === LinkMessageType.LookupRequest) {
-            const request = decodeLookupRequest(payload);
-            this.admission.assertNode(request.target);
-            this.admission.assertNode(request.origin);
-        }
-        const frame = peer.link.encryptOutgoing(payload, msgType);
-        await peer.transport.send(peer.remoteAddr, frame);
+        return peer.transport.send(peer.remoteAddr, peer.link.encryptOutgoing(payload, msgType));
     }
     async sendHeartbeats() {
         await this.routing.refreshClientRole();
@@ -663,4 +667,3 @@ function expandCompanionTransports(configured) {
     }
     return expanded;
 }
-//# sourceMappingURL=FipsNode.js.map

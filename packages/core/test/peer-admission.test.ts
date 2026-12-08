@@ -66,7 +66,9 @@ it.each(["connect", "send"])("revokes a paused %s and keeps the same reader/serv
     await reader.node.sendDatagram({ dst: sibling.key, srcPort: 9000, dstPort: 9001, payload: new Uint8Array([1]) });
     await vi.waitFor(() => expect(siblingPackets).toEqual([1]));
     reader.transport.pauseSend = true;
-  } else reader.transport.pauseConnect = true;
+  } else {
+    reader.transport.pauseConnect = true;
+  }
   const pending = (phase === "connect" ? reader.node.connect(address(sibling.key))
     : reader.node.sendDatagram({ dst: sibling.key, dstPort: 9001, payload: new Uint8Array([2]) }))
     .then(() => "unexpected success", error => String(error));
@@ -169,8 +171,9 @@ it("checks the Noise-authenticated identity at an unknown WebSocket URL", async 
     const packet = initiator.buildMsg1(() => new Uint8Array(32)).packet;
     context.onPacket({ transportType: "websocket", remoteAddr: { transport: "websocket", addr: "wss://bootstrap.invalid/fips" },
       data: packet, receivedAtMs: Date.now() });
-    if (identity === forbidden) expect(replies).toHaveLength(0);
-    else {
+    if (identity === forbidden) {
+      expect(replies).toHaveLength(0);
+    } else {
       await vi.waitFor(() => expect(replies.length).toBeGreaterThan(0));
       initiator.handleMsg2(replies[0]);
       expect(initiator.state).toBe("established");

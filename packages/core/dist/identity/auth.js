@@ -56,4 +56,3 @@ export function verifyChallenge(challenge, response) {
 export function generateAuthChallenge() {
     return randomBytes(32);
 }
-//# sourceMappingURL=auth.js.map

@@ -25,4 +25,3 @@ export declare function nodeAddrFromSlice(slice: Uint8Array): NodeAddr;
  * root-election tiebreakers.
  */
 export declare function compareNodeAddr(a: NodeAddr, b: NodeAddr): -1 | 0 | 1;
-//# sourceMappingURL=index.d.ts.map

@@ -361,4 +361,3 @@ export class BloomAggregate {
         return BloomFilter.fromBytes(out, this.hashCount);
     }
 }
-//# sourceMappingURL=index.js.map

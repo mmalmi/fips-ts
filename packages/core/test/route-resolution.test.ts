@@ -724,6 +724,7 @@ describe("FipsNode on-demand route resolution", () => {
   });
 
   it("never invokes transport.resolve for link negotiation and refreshes stale tree routes via lookup", async () => {
+    vi.useFakeTimers();
     const a = await identityFromSecretKey(new Uint8Array(32).fill(0x51));
     const transit = await identityFromSecretKey(new Uint8Array(32).fill(0x52));
     const b = await identityFromSecretKey(new Uint8Array(32).fill(0x53));
@@ -750,8 +751,8 @@ describe("FipsNode on-demand route resolution", () => {
         aNode.connect({ transport: "mesh-like", addr: toHex(transit.publicKey) }),
         bNode.connect({ transport: "mesh-like", addr: toHex(transit.publicKey) }),
       ]);
-      // Wait briefly for TreeAnnounce and FilterAnnounce propagation.
-      await new Promise<void>((resolve) => { setTimeout(resolve, 60); });
+      // Advance fake clock for TreeAnnounce and FilterAnnounce propagation.
+      await vi.advanceTimersByTimeAsync(100);
 
       const signalPayload = encodeLinkNegotiationMessage({
         version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "offer",
@@ -774,12 +775,14 @@ describe("FipsNode on-demand route resolution", () => {
         version: 1, negotiationId: "neg-2", linkType: "webrtc", kind: "answer",
         createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000, payload: { sdp: "v=0" },
       });
-      await aNode.sendDatagram({
+      const send2 = aNode.sendDatagram({
         dst: toHex(b.publicKey),
         srcPort: LINK_NEGOTIATION_SERVICE_PORT,
         dstPort: LINK_NEGOTIATION_SERVICE_PORT,
         payload: signalPayload2,
       });
+      await vi.advanceTimersByTimeAsync(2_500);
+      await send2;
       expect(bReceived).toHaveLength(2);
       expect(aWebRtc.resolveCalls).toBe(0);
 
@@ -801,6 +804,7 @@ describe("FipsNode on-demand route resolution", () => {
       expect(aWebRtc.resolveCalls).toBe(0);
     } finally {
       await Promise.all([aNode.stop(), transitNode.stop(), bNode.stop()]);
+      vi.useRealTimers();
     }
-  }, 15_000);
+  });
 });

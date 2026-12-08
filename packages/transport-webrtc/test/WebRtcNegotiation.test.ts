@@ -810,7 +810,9 @@ describe('WebRTC unanswered negotiation retries', () => {
     if (outcome === 'answer') {
       await transport.handleLinkNegotiation(remote.addr,
         { ...sent[0]!, kind: 'answer', payload: { sdp: 'answer-sdp' } })
-    } else await transport.stop()
+    } else {
+      await transport.stop()
+    }
     gate.resolve()
     await flush()
     await vi.advanceTimersByTimeAsync(60_000)

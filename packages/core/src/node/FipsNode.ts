@@ -364,11 +364,13 @@ export class FipsNode {
     return update;
   }
 
-  private trackSend(task: Promise<void>): Promise<void> {
+  private async trackSend(task: Promise<void>): Promise<void> {
     this.pendingSends.add(task);
-    const done = () => { this.pendingSends.delete(task); };
-    void task.then(done, done);
-    return task;
+    try {
+      await task;
+    } finally {
+      this.pendingSends.delete(task);
+    }
   }
 
   private async consumeDiscovery(
@@ -536,23 +538,23 @@ export class FipsNode {
   }
 
   /** Send a service datagram to a target identity (adjacent or routable). */
-  async sendDatagram(args: {
+  sendDatagram(args: {
     dst: string; // remote pubkey hex
     srcPort?: number;
     dstPort: number;
     payload: Uint8Array;
   }): Promise<void> {
-    if (this.admissionUpdating) throw new Error("FIPS peer policy is updating");
-    await this.trackSend(this.sessionManager.sendDatagram(args));
+    if (this.admissionUpdating) return Promise.reject(new Error("FIPS peer policy is updating"));
+    return this.trackSend(this.sessionManager.sendDatagram(args));
   }
 
   /** Send app-owned endpoint bytes to a target identity without service ports. */
-  async sendEndpointData(args: {
+  sendEndpointData(args: {
     dst: string; // remote pubkey hex
     payload: Uint8Array;
   }): Promise<void> {
-    if (this.admissionUpdating) throw new Error("FIPS peer policy is updating");
-    await this.trackSend(this.sessionManager.sendEndpointData(args));
+    if (this.admissionUpdating) return Promise.reject(new Error("FIPS peer policy is updating"));
+    return this.trackSend(this.sessionManager.sendEndpointData(args));
   }
 
   on<K extends FipsEventName>(event: K, cb: (data: FipsEventMap[K]) => void): () => void {
@@ -668,23 +670,24 @@ export class FipsNode {
   }
 
 
-  private async sendLinkMessage(
+  private sendLinkMessage(
     peer: AdjacentPeer,
     msgType: number,
     payload: Uint8Array,
   ): Promise<void> {
-    this.admission.assertPeer(peer.pubkey);
-    if (this.admission.hasBlockedPeers && msgType === LinkMessageType.SessionDatagram) {
-      const datagram = parseSessionDatagramPayload(payload);
-      this.admission.assertNode(datagram.srcAddr);
-      this.admission.assertNode(datagram.destAddr);
-    } else if (this.admission.hasBlockedPeers && msgType === LinkMessageType.LookupRequest) {
-      const request = decodeLookupRequest(payload);
-      this.admission.assertNode(request.target);
-      this.admission.assertNode(request.origin);
+    if (this.admission.hasBlockedPeers) {
+      this.admission.assertPeer(peer.pubkey);
+      if (msgType === LinkMessageType.SessionDatagram) {
+        const datagram = parseSessionDatagramPayload(payload);
+        this.admission.assertNode(datagram.srcAddr);
+        this.admission.assertNode(datagram.destAddr);
+      } else if (msgType === LinkMessageType.LookupRequest) {
+        const request = decodeLookupRequest(payload);
+        this.admission.assertNode(request.target);
+        this.admission.assertNode(request.origin);
+      }
     }
-    const frame = peer.link.encryptOutgoing(payload, msgType);
-    await peer.transport.send(peer.remoteAddr, frame);
+    return peer.transport.send(peer.remoteAddr, peer.link.encryptOutgoing(payload, msgType));
   }
 
   private async sendHeartbeats(): Promise<void> {

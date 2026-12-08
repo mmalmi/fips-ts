@@ -10,6 +10,7 @@ export class TreeState {
     cachedCoords;
     cachedAnnounce;
     peers = new Map();
+    _version = 0;
     constructor(identity) {
         this.identity = identity;
         this.parent = identity.nodeAddr;
@@ -25,6 +26,9 @@ export class TreeState {
     get parentNodeAddr() {
         return this.parent;
     }
+    get version() {
+        return this._version;
+    }
     announce() {
         return (this.cachedAnnounce ??= buildTreeAnnounce(this.identity, this.parent, this.sequence, this.timestamp, this.ancestry));
     }
@@ -38,14 +42,18 @@ export class TreeState {
             ancestry: announce.ancestry,
             coords: announce.ancestry.map((entry) => entry.nodeAddr),
         });
+        this._version++;
         return this.evaluateParent();
     }
     removePeer(peerNodeAddr, peerNodeHex = nodeAddrToHex(peerNodeAddr)) {
         const removed = this.peers.delete(peerNodeHex);
+        if (removed)
+            this._version++;
         return removed ? this.evaluateParent() : false;
     }
     reset() {
         this.peers.clear();
+        this._version++;
         this.evaluateParent();
     }
     isTreePeer(peerNodeAddr, peerNodeHex = nodeAddrToHex(peerNodeAddr)) {
@@ -131,4 +139,3 @@ function sameCoords(a, b) {
 function nowSeconds() {
     return BigInt(Math.floor(Date.now() / 1000));
 }
-//# sourceMappingURL=TreeState.js.map

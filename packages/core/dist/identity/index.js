@@ -77,4 +77,3 @@ export function ecdh(secretKey, peerCompressedPubkey) {
     const x = shared.slice(1);
     return sha256(x);
 }
-//# sourceMappingURL=index.js.map

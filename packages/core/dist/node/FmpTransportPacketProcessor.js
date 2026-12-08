@@ -7,7 +7,8 @@ import { decodeFmpMsg2, FMP_INNER_KEEPALIVE, FMP_PHASE_ESTABLISHED, FMP_PHASE_MS
 import { noopLogger, transportAddressKey, } from "../transport/types.js";
 import { peerEvent, peerNodeAddr, peerNodeKey, pruneDrainingResponderLinks, sameCompressedIdentity, } from "./PeerState.js";
 import { PendingFmpResponders } from "./PendingFmpResponders.js";
-import { receiveFmpLinkPacket } from "./FmpLinkReports.js";
+import { RESOLVED_VOID } from "./routingHelpers.js";
+import { LinkMessageType } from "../protocol/link.js";
 const FMP_REPLACED_LINK_DRAIN_MS = 10_000;
 const FMP_REMOTE_EPOCH_HISTORY_LIMIT = 8;
 const MAX_REMOTE_EPOCH_PEERS = 1_024;
@@ -16,6 +17,7 @@ export class FmpTransportPacketProcessor {
     cfg;
     reassembler = new DirectFspTransportReassembler();
     remoteEpochHistory = new Map();
+    pendingLinkReports = new WeakSet();
     pendingResponders;
     debugEnabled;
     constructor(cfg) {
@@ -49,12 +51,7 @@ export class FmpTransportPacketProcessor {
                 packet = reassembled;
             }
             if (isDirectFspEstablished(packet)) {
-                if (!peer || peer.link.state !== "established" || peer.pubkey.length === 0) {
-                    throw new Error("direct FSP before adjacent link handshake complete");
-                }
-                void this.cfg.sessionManager
-                    .handleFromPeer(peer, peerNodeAddr(peer), packet)
-                    .catch((error) => this.cfg.emitError(error, "direct-fsp"));
+                this.handleDirectFsp(peer, packet);
                 return;
             }
             const phase = peekFmpPhase(packet);
@@ -77,6 +74,15 @@ export class FmpTransportPacketProcessor {
         catch (error) {
             this.cfg.emitError(error, "onTransportPacket");
             this.cfg.logger.warn("transport packet error", error);
+        }
+    }
+    handleDirectFsp(peer, packet) {
+        if (!peer || peer.link.state !== "established" || peer.pubkey.length === 0) {
+            throw new Error("direct FSP before adjacent link handshake complete");
+        }
+        const result = this.cfg.sessionManager.handleFromPeer(peer, peerNodeAddr(peer), packet, peerNodeKey(peer));
+        if (result && result !== RESOLVED_VOID) {
+            result.catch((error) => this.cfg.emitError(error, "direct-fsp"));
         }
     }
     handleMsg1(transport, remoteAddr, key, initialPeer, packet) {
@@ -423,15 +429,25 @@ export class FmpTransportPacketProcessor {
         peer.drainingResponderLinks = draining;
     }
     handleEstablished(remoteAddr, packet, hintPeer) {
-        const receiverIdx = parseFmpEstablished(packet).receiverIdx;
-        const match = this.matchEstablishedLink(receiverIdx, hintPeer);
+        const est = parseFmpEstablished(packet);
+        const match = this.matchEstablishedLink(est.receiverIdx, hintPeer);
         if (!match) {
-            this.cfg.logger.debug("ignored FMP Established with no matching receiver index", remoteAddr.transport, remoteAddr.addr, receiverIdx);
+            this.cfg.logger.debug("ignored FMP Established with no matching receiver index", remoteAddr.transport, remoteAddr.addr, est.receiverIdx);
             return;
         }
         const { peer, link, promotePending } = match;
         this.cfg.assertPeerAllowed?.(peer.pubkey);
-        const { msgType, payload } = receiveFmpLinkPacket(peer, link, packet, this.cfg.emitError);
+        const { msgType, payload } = link.decryptParsed(est);
+        if (msgType === LinkMessageType.SenderReport && !this.pendingLinkReports.has(link)) {
+            const report = link.receiverReportFor(payload);
+            if (report) {
+                const frame = link.encryptOutgoing(report, LinkMessageType.ReceiverReport);
+                this.pendingLinkReports.add(link);
+                void peer.transport.send(peer.remoteAddr, frame).catch((error) => {
+                    this.cfg.emitError(error, "send link ReceiverReport");
+                }).finally(() => this.pendingLinkReports.delete(link));
+            }
+        }
         if (peer.link === link)
             peer.outgoingHandshake?.confirmCarrier?.();
         if (promotePending) {
@@ -450,12 +466,16 @@ export class FmpTransportPacketProcessor {
                 this.cfg.emitPeer(peerEvent(peer, "connected"));
                 this.replayPendingLookupsAfterEstablishment(peer);
             }
-            this.cfg.logger.debug("promoted authenticated responder link", remoteAddr.transport, remoteAddr.addr, receiverIdx);
+            this.cfg.logger.debug("promoted authenticated responder link", remoteAddr.transport, remoteAddr.addr, est.receiverIdx);
         }
-        this.cfg.routing.scheduleTreeAnnounce(peer);
-        this.cfg.routing.handleLinkMessage(peer, msgType, payload).catch((error) => {
-            this.cfg.emitError(error, "link-message");
-        });
+        if (!peer.treeAnnounced || !peer.filterAnnounced)
+            this.cfg.routing.scheduleTreeAnnounce(peer);
+        const result = this.cfg.routing.handleLinkMessage(peer, msgType, payload);
+        if (result && result !== RESOLVED_VOID) {
+            result.catch((error) => {
+                this.cfg.emitError(error, "link-message");
+            });
+        }
     }
     matchEstablishedLink(receiverIdx, hintPeer) {
         if (hintPeer
@@ -669,4 +689,3 @@ export class FmpTransportPacketProcessor {
 function identityKey(pubkeyHex) {
     return pubkeyHex.length >= 64 ? pubkeyHex.slice(-64).toLowerCase() : "";
 }
-//# sourceMappingURL=FmpTransportPacketProcessor.js.map

@@ -10,7 +10,7 @@ export function webSocketSeedTransport(): WebSocketTransport {
 }
 
 export function webRtcTransports(config: WebRtcTransportConfig): [WebSocketTransport, WebRtcTransport] {
-  return [webSocketSeedTransport(), new WebRtcTransport(config)];
+  return [webSocketSeedTransport(), new WebRtcTransport({ stunServers: [], ...config })];
 }
 
 

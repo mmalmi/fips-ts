@@ -177,8 +177,10 @@ function assertSafeArchiveEntry(entry) {
     rel.endsWith(".pem") ||
     rel === ".env" ||
     rel.startsWith("node_modules/") ||
+    rel.startsWith("src/") ||
     rel.startsWith("test/") ||
-    rel.startsWith("work/");
+    rel.startsWith("work/") ||
+    rel.endsWith(".map");
   if (disallowed) {
     throw new Error(`disallowed archive entry: ${entry}`);
   }
@@ -211,12 +213,10 @@ async function verifyTarball(pkg, tgzPath) {
   if (existsSync(join(pkgRoot, "README.md"))) {
     expectedFiles.add("README.md");
   }
-  for (const sub of ["dist", "src"]) {
-    const subDir = join(pkgRoot, sub);
-    if (!existsSync(subDir)) throw new Error(`${pkg.dir} is missing ${sub}/`);
-    for (const rel of collectFiles(subDir)) {
-      expectedFiles.add(`${sub}/${rel}`);
-    }
+  const distDir = join(pkgRoot, "dist");
+  if (!existsSync(distDir)) throw new Error(`${pkg.dir} is missing dist/`);
+  for (const rel of collectFiles(distDir)) {
+    expectedFiles.add(`dist/${rel}`);
   }
 
   for (const file of expectedFiles) {
@@ -259,16 +259,6 @@ async function verifyTarball(pkg, tgzPath) {
       if (!readFileSync(archivedPath).equals(readFileSync(sourcePath))) {
         throw new Error(`${tgzPath} member bytes diverge from workspace: ${rel}`);
       }
-      if (rel.endsWith(".map")) {
-        const map = JSON.parse(readFileSync(archivedPath, "utf8"));
-        const mapDir = dirname(rel);
-        for (const src of map.sources ?? []) {
-          const target = relative(extractedRoot, resolve(extractedRoot, mapDir, src)).replaceAll("\\", "/");
-          if (!relEntries.has(target)) {
-            throw new Error(`${tgzPath} map ${rel} references missing source: ${src}`);
-          }
-        }
-      }
     }
   } finally {
     rmSync(extractTmp, { recursive: true, force: true });
@@ -280,13 +270,11 @@ async function verifyPackedImports(tarballs) {
   try {
     const scopeDir = join(scratch, "node_modules", "@fips");
     mkdirSync(scopeDir, { recursive: true });
-    for (const depScope of ["@noble", "@scure"]) {
-      const srcScope = join(REPO_ROOT, "packages/core/node_modules", depScope);
-      const fallbackScope = join(REPO_ROOT, "node_modules", depScope);
-      const target = existsSync(srcScope) ? srcScope : fallbackScope;
-      if (existsSync(target)) {
-        symlinkSync(target, join(scratch, "node_modules", depScope), "dir");
-      }
+    const srcScope = join(REPO_ROOT, "packages/core/node_modules", "@noble");
+    const fallbackScope = join(REPO_ROOT, "node_modules", "@noble");
+    const target = existsSync(srcScope) ? srcScope : fallbackScope;
+    if (existsSync(target)) {
+      symlinkSync(target, join(scratch, "node_modules", "@noble"), "dir");
     }
 
     await Promise.all(

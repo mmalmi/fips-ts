@@ -8,6 +8,7 @@ export declare class LearnedRouteTable {
     private readonly routes;
     private lastPruneMs;
     learn(destination: string, nextHop: string, nowMs: number, ttlSeconds: number, maxRoutesPerDestination: number, pathMtu?: number): void;
+    get hasAny(): boolean;
     pathMtu(destination: string, nextHop: string, nowMs: number): number | undefined;
     recordFailure(destination: string, nextHop: string): void;
     selectNextHop(destination: string, nowMs: number, canSend: (nextHop: string) => boolean): string | undefined;
@@ -17,4 +18,3 @@ export declare class LearnedRouteTable {
     private retainLive;
     private sortAndTruncate;
 }
-//# sourceMappingURL=LearnedRouteTable.d.ts.map

@@ -16,6 +16,15 @@ export interface FspSessionInit {
     localEpoch?: Uint8Array;
     strictClient?: boolean;
 }
+export interface DecryptedFspRecord {
+    msgType: number;
+    timestamp: number;
+    bytes: number;
+    data?: DataPacket;
+    endpointData?: Uint8Array;
+    payload?: Uint8Array;
+    error?: string;
+}
 export declare class FspSession {
     readonly identity: FipsIdentity;
     readonly role: FspRole;
@@ -69,17 +78,11 @@ export declare class FspSession {
         endpointData?: Uint8Array;
         payload?: Uint8Array;
     };
-    /** Internal hot-path decrypt when the caller already parsed the outer frame. */
-    decryptParsed(est: ParsedFspEstablished, onAuthenticated?: (received: {
-        counter: bigint;
-        timestamp: number;
-        bytes: number;
-    }) => void): {
-        msgType: number;
-        data?: DataPacket;
-        endpointData?: Uint8Array;
-        payload?: Uint8Array;
-    };
+    /**
+     * Internal hot-path decrypt when the caller already parsed the outer frame.
+     * Throws on AEAD/replay failure; returns `error` only for authenticated-but-malformed inner frames.
+     */
+    decryptParsed(est: ParsedFspEstablished): DecryptedFspRecord;
     close(): void;
     private writeXkMsg1;
     private respondToXkMsg1;
@@ -89,4 +92,3 @@ export declare class FspSession {
     private finalize;
     private sealMessage;
 }
-//# sourceMappingURL=session.d.ts.map

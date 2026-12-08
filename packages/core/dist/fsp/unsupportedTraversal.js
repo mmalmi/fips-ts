@@ -3,16 +3,13 @@ const SIGNAL_TTL_MS = 120_000;
 const CLOCK_SKEW_MS = 60_000;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
-const record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-const timestamp = (value) => Number.isSafeInteger(value) && value >= 0;
-const identifier = (value) => typeof value === "string" && /^[!-~]{1,128}$/.test(value);
-const address = (value) => record(value)
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isTimestamp = (value) => Number.isSafeInteger(value) && value >= 0;
+const isIdentifier = (value) => typeof value === "string" && /^[!-~]{1,128}$/.test(value);
+const isAddress = (value) => isRecord(value)
     && typeof value.protocol === "string" && typeof value.ip === "string"
     && Number.isInteger(value.port) && value.port >= 0 && value.port <= 65535;
-/** Called only for an admitted, authenticated session destination. */
-export function unsupportedTraversalAnswer(body, now, actualSenderNpub, localNpub, random) {
-    if (body.length > 4096 || !timestamp(now) || !timestamp(now + SIGNAL_TTL_MS))
-        return;
+function parseTraversalOffer(body, actualSenderNpub, localNpub) {
     let offer;
     try {
         offer = JSON.parse(decoder.decode(body));
@@ -20,13 +17,28 @@ export function unsupportedTraversalAnswer(body, now, actualSenderNpub, localNpu
     catch {
         return;
     }
-    if (!record(offer) || offer.type !== "offer"
-        || !identifier(offer.sessionId) || !identifier(offer.nonce)
-        || !timestamp(offer.issuedAt) || !timestamp(offer.expiresAt) || offer.expiresAt <= offer.issuedAt
-        || offer.senderNpub !== actualSenderNpub || offer.recipientNpub !== localNpub
-        || !Array.isArray(offer.localAddresses) || !offer.localAddresses.every(address)
-        || (offer.reflexiveAddress != null && !address(offer.reflexiveAddress))
-        || (offer.stunServer != null && typeof offer.stunServer !== "string"))
+    if (!isRecord(offer) || offer.type !== "offer")
+        return;
+    if (!isIdentifier(offer.sessionId) || !isIdentifier(offer.nonce))
+        return;
+    if (!isTimestamp(offer.issuedAt) || !isTimestamp(offer.expiresAt) || offer.expiresAt <= offer.issuedAt)
+        return;
+    if (offer.senderNpub !== actualSenderNpub || offer.recipientNpub !== localNpub)
+        return;
+    if (!Array.isArray(offer.localAddresses) || !offer.localAddresses.every(isAddress))
+        return;
+    if (offer.reflexiveAddress != null && !isAddress(offer.reflexiveAddress))
+        return;
+    if (offer.stunServer != null && typeof offer.stunServer !== "string")
+        return;
+    return { sessionId: offer.sessionId, nonce: offer.nonce, issuedAt: offer.issuedAt, expiresAt: offer.expiresAt };
+}
+/** Called only for an admitted, authenticated session destination. */
+export function unsupportedTraversalAnswer(body, now, actualSenderNpub, localNpub, random) {
+    if (body.length > 4096 || !isTimestamp(now) || !isTimestamp(now + SIGNAL_TTL_MS))
+        return;
+    const offer = parseTraversalOffer(body, actualSenderNpub, localNpub);
+    if (!offer)
         return;
     // Match native freshness: the sender can shorten, but cannot extend, our TTL.
     // JS rejects timestamps outside its exact integer range instead of rounding u64.
@@ -41,4 +53,3 @@ export function unsupportedTraversalAnswer(body, now, actualSenderNpub, localNpu
         stunServer: null, punch: null, reason: "traversal-unsupported", offerReceivedAt: now,
     }));
 }
-//# sourceMappingURL=unsupportedTraversal.js.map

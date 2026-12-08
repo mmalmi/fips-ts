@@ -137,4 +137,3 @@ export class BinaryReader {
         return this.buf.length - this.off;
     }
 }
-//# sourceMappingURL=binary.js.map

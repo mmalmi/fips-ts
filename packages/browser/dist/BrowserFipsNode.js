@@ -15,4 +15,3 @@ export async function createBrowserFipsNode(cfg) {
         logger: cfg.logger,
     });
 }
-//# sourceMappingURL=BrowserFipsNode.js.map

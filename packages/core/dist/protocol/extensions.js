@@ -51,4 +51,3 @@ export function decodeLinkExtension(payload) {
     // Listener advertisements (kind 4) are intentionally unsupported by JS.
     return undefined;
 }
-//# sourceMappingURL=extensions.js.map

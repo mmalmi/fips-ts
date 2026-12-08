@@ -185,55 +185,62 @@ export class FspSession {
     decryptIncoming(packet, onAuthenticated) {
         if (this.state !== "established" || !this.rx)
             throw new Error("FSP not established");
-        return this.decryptParsed(parseFspEstablished(packet, false), onAuthenticated);
+        const est = parseFspEstablished(packet, false);
+        const decoded = this.decryptParsed(est);
+        if (decoded.bytes >= FSP_INNER_HEADER_LEN) {
+            onAuthenticated?.({ counter: est.counter, timestamp: decoded.timestamp, bytes: decoded.bytes });
+        }
+        if (decoded.error)
+            throw new Error(decoded.error);
+        if (decoded.data)
+            return { msgType: decoded.msgType, data: decoded.data };
+        if (decoded.endpointData) {
+            return { msgType: decoded.msgType, endpointData: decoded.endpointData, payload: decoded.payload };
+        }
+        return { msgType: decoded.msgType, payload: decoded.payload };
     }
-    /** Internal hot-path decrypt when the caller already parsed the outer frame. */
-    decryptParsed(est, onAuthenticated) {
+    /**
+     * Internal hot-path decrypt when the caller already parsed the outer frame.
+     * Throws on AEAD/replay failure; returns `error` only for authenticated-but-malformed inner frames.
+     */
+    decryptParsed(est) {
         if (this.state !== "established" || !this.rx)
             throw new Error("FSP not established");
         if (!this.replay.check(est.counter))
             throw new Error("FSP replay/duplicate counter");
-        const decoded = aeadOpenExtract(this.rx.getKey(), est.counter, est.ciphertext, est.aad, (plaintext) => {
-            if (plaintext.length < FSP_INNER_HEADER_LEN) {
-                return { error: "FSP inner packet too short" };
+        let msgType = 0;
+        let timestamp = 0;
+        let bytes = 0;
+        let data;
+        let endpointData;
+        let payload;
+        let error;
+        aeadOpenExtract(this.rx.getKey(), est.counter, est.ciphertext, est.aad, (plaintext) => {
+            bytes = plaintext.length;
+            if (bytes < FSP_INNER_HEADER_LEN) {
+                error = "FSP inner packet too short";
+                return;
             }
-            const timestamp = readU32le(plaintext, 0);
-            const msgType = plaintext[4];
+            timestamp = readU32le(plaintext, 0);
+            msgType = plaintext[4];
             if (msgType === FSP_MSG_DATA) {
-                if (plaintext.length < FSP_INNER_HEADER_LEN + 4) {
-                    return { error: "DataPacket too short", timestamp, bytes: plaintext.length };
+                if (bytes < FSP_INNER_HEADER_LEN + 4) {
+                    error = "DataPacket too short";
+                    return;
                 }
-                return {
-                    timestamp,
-                    bytes: plaintext.length,
-                    result: {
-                        msgType,
-                        data: {
-                            srcPort: readU16le(plaintext, FSP_INNER_HEADER_LEN),
-                            dstPort: readU16le(plaintext, FSP_INNER_HEADER_LEN + 2),
-                            payload: plaintext.slice(FSP_INNER_HEADER_LEN + 4),
-                        },
-                    },
+                data = {
+                    srcPort: readU16le(plaintext, FSP_INNER_HEADER_LEN),
+                    dstPort: readU16le(plaintext, FSP_INNER_HEADER_LEN + 2),
+                    payload: plaintext.slice(FSP_INNER_HEADER_LEN + 4),
                 };
+                return;
             }
-            const payload = plaintext.slice(FSP_INNER_HEADER_LEN);
-            return {
-                timestamp,
-                bytes: plaintext.length,
-                result: msgType === FSP_MSG_ENDPOINT_DATA
-                    ? { msgType, endpointData: payload, payload }
-                    : { msgType, payload },
-            };
+            payload = plaintext.slice(FSP_INNER_HEADER_LEN);
+            if (msgType === FSP_MSG_ENDPOINT_DATA)
+                endpointData = payload;
         });
         this.replay.accept(est.counter);
-        if ("error" in decoded) {
-            if (decoded.timestamp !== undefined) {
-                onAuthenticated?.({ counter: est.counter, timestamp: decoded.timestamp, bytes: decoded.bytes });
-            }
-            throw new Error(decoded.error);
-        }
-        onAuthenticated?.({ counter: est.counter, timestamp: decoded.timestamp, bytes: decoded.bytes });
-        return decoded.result;
+        return { msgType, timestamp, bytes, data, endpointData, payload, error };
     }
     close() {
         this.state = "closed";
@@ -373,4 +380,3 @@ function validateEstablishedFlags(flags) {
 function normalizeCoords(coords) {
     return coords instanceof Uint8Array ? [coords] : coords;
 }
-//# sourceMappingURL=session.js.map

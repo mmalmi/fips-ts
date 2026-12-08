@@ -57,6 +57,11 @@ export declare class WebRtcTransport implements Transport {
     private handleIncomingSignal;
     private handleDuplicateSignal;
     private processIncomingOffer;
+    /**
+     * Synchronous admission check + pending reservation: must not yield between
+     * checking limits and calling `this.pendingInbound.set(...)`.
+     */
+    private reserveIncomingOffer;
     private handleIncomingOffer;
     private handleInboundConnectionState;
     private scheduleAutoReconnect;
@@ -70,7 +75,7 @@ export declare class WebRtcTransport implements Transport {
     private peerAllowed;
     private speculativeAutoConnects;
     private autoConnectCapacityUsed;
+    private abortPendingDial;
     private rememberKnownSession;
     private maxSpeculativeAutoConnects;
 }
-//# sourceMappingURL=WebRtcTransport.d.ts.map

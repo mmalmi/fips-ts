@@ -20,4 +20,3 @@ export declare function decodeLookupResponse(payload: Uint8Array): LookupRespons
 export declare function encodeLookupResponsePayload(response: LookupResponse): Uint8Array;
 /** Bytes signed by a lookup target, matching Rust LookupResponse::proof_bytes. */
 export declare function lookupResponseProofBytes(requestId: bigint, target: NodeAddr, targetCoords: NodeAddr[]): Uint8Array;
-//# sourceMappingURL=discovery.d.ts.map

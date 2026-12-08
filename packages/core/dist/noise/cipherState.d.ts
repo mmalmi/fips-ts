@@ -21,4 +21,3 @@ export declare class CipherState {
      */
     getKey(): Uint8Array;
 }
-//# sourceMappingURL=cipherState.d.ts.map

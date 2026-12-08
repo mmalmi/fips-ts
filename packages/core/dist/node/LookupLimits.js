@@ -11,6 +11,7 @@
  *   offline target cannot flood every forwarding node. `LookupForwardDeferrals`
  *   holds one limited request per target for the next slot.
  */
+import { putBounded } from "../transport/types.js";
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 300_000;
 const MAX_BACKOFF_ENTRIES = 4_096;
@@ -23,13 +24,7 @@ export class LookupBackoff {
     recordFailure(targetHex, nowMs, retryWhenReachable = false) {
         const failures = (this.entries.get(targetHex)?.failures ?? 0) + 1;
         const backoffMs = Math.min(BACKOFF_BASE_MS * 2 ** Math.min(failures - 1, 16), BACKOFF_MAX_MS);
-        this.entries.delete(targetHex);
-        if (this.entries.size >= MAX_BACKOFF_ENTRIES) {
-            const oldest = this.entries.keys().next().value;
-            if (oldest !== undefined)
-                this.entries.delete(oldest);
-        }
-        this.entries.set(targetHex, { suppressUntilMs: nowMs + backoffMs, failures, retryWhenReachable });
+        putBounded(this.entries, targetHex, { suppressUntilMs: nowMs + backoffMs, failures, retryWhenReachable }, MAX_BACKOFF_ENTRIES);
     }
     /**
      * Spend the one retry earned by a failure that had no peer to ask. A usable
@@ -151,4 +146,3 @@ export class LookupForwardDeferrals {
         this.waiting.clear();
     }
 }
-//# sourceMappingURL=LookupLimits.js.map

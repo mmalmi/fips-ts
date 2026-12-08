@@ -1,3 +1,4 @@
+import { bytesEqual } from "@fips/core";
 const READY_FRAME = new Uint8Array([0xff, 0x46, 0x57, 0x52, 0x31]); // FWR1
 const DEFAULT_READY_FALLBACK_MS = 250;
 const textEncoder = new TextEncoder();
@@ -43,7 +44,7 @@ export class WebRtcConnection {
                 buf = textEncoder.encode(ev.data);
             else
                 return;
-            if (isReadyFrame(buf)) {
+            if (bytesEqual(buf, READY_FRAME)) {
                 this.remoteReady = true;
                 this.logger?.debug("webrtc ready received", this.remotePubkeyHex);
                 if (this.fallbackTimer) {
@@ -152,13 +153,3 @@ export class WebRtcConnection {
         catch { /* ignore */ }
     }
 }
-function isReadyFrame(data) {
-    if (data.length !== READY_FRAME.length)
-        return false;
-    for (let i = 0; i < READY_FRAME.length; i++) {
-        if (data[i] !== READY_FRAME[i])
-            return false;
-    }
-    return true;
-}
-//# sourceMappingURL=WebRtcConnection.js.map

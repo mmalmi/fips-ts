@@ -83,4 +83,3 @@ export interface ErrorEvent {
     err: Error;
     where: string;
 }
-//# sourceMappingURL=types.d.ts.map

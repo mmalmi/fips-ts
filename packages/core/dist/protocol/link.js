@@ -153,4 +153,3 @@ export function decrementTtl(d) {
     d.ttl -= 1;
     return true;
 }
-//# sourceMappingURL=link.js.map

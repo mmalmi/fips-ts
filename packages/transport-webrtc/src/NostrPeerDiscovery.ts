@@ -1,4 +1,4 @@
-import type { FipsIdentity, Logger } from "@fips/core";
+import { putBounded, type FipsIdentity, type Logger } from "@fips/core";
 
 import { NostrRelayClient, type NostrEvent, type NostrFilter } from "./NostrRelayClient.js";
 import { computeEventId, signEvent, verifyEventSignature } from "./nostrEvent.js";
@@ -169,12 +169,7 @@ export class NostrPeerDiscovery {
     if (computeEventId(event) !== event.id) return false;
     if (this.verifiedEventSigs.get(event.id) === event.sig) return true;
     if (!verifyEventSignature(event.sig, event.id, event.pubkey)) return false;
-    this.verifiedEventSigs.delete(event.id);
-    if (this.verifiedEventSigs.size >= MAX_VERIFIED_EVENT_SIGS) {
-      const oldest = this.verifiedEventSigs.keys().next().value as string | undefined;
-      if (oldest !== undefined) this.verifiedEventSigs.delete(oldest);
-    }
-    this.verifiedEventSigs.set(event.id, event.sig);
+    putBounded(this.verifiedEventSigs, event.id, event.sig, MAX_VERIFIED_EVENT_SIGS);
     return true;
   }
 }

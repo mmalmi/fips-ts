@@ -44,4 +44,3 @@ export class PeerIdentity {
         return verifySchnorr(signature, digest, this.xOnlyPubkey);
     }
 }
-//# sourceMappingURL=peer.js.map

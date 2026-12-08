@@ -70,11 +70,11 @@ export {
   aeadOpen,
   aeadSeal,
   aeadSealInto,
-  deriveSessionKeys,
   getAeadBackend,
-  hkdfDerive,
   noiseNonce,
+  randomBytes,
   ReplayWindow,
+  sha256,
   type AeadBackend,
 } from "./crypto/index.js";
 
@@ -213,6 +213,7 @@ export {
   encodeFspHandshake,
   encodeFspInner,
   isDirectFspEstablished,
+  parseFspEstablished,
   peekFspPhase,
   type DataPacket,
 } from "./fsp/wire.js";
@@ -226,13 +227,6 @@ export {
   isDirectFspTransportFragment,
   segmentDirectFspTransportRecord,
 } from "./fsp/directTransport.js";
-
-export {
-  FORWARD_VERSION,
-  decodeForwardEnvelope,
-  encodeForwardEnvelope,
-  type ForwardEnvelope,
-} from "./node/forward.js";
 
 export { FipsNode } from "./node/FipsNode.js";
 export type {
@@ -252,7 +246,11 @@ export type {
 } from "./node/types.js";
 
 export {
+  AsyncEventStream,
+  addBounded,
+  emptyAsyncIterable,
   noopLogger,
+  putBounded,
   transportAddressKey,
 } from "./transport/types.js";
 

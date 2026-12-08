@@ -32,6 +32,7 @@ export declare class FspSessionManager {
     private reportsSending;
     private readonly missingSessionRecoveries;
     private recoveryGeneration;
+    private readonly randomBytes;
     constructor(cfg: FspSessionManagerConfig);
     resetLocalEpoch(): void;
     registerService(port: number, handler: FipsServiceHandler): () => void;
@@ -45,6 +46,7 @@ export declare class FspSessionManager {
         dstPort: number;
         payload: Uint8Array;
     }): Promise<void>;
+    private sendEstablishedDatagram;
     sendEndpointData(args: {
         dst: string;
         payload: Uint8Array;
@@ -53,14 +55,16 @@ export declare class FspSessionManager {
     private sendEncryptedFrame;
     sendReceiverReports(): Promise<void>;
     sendLinkNegotiation(remotePubkeyHex: string, message: LinkNegotiationMessage): Promise<void>;
-    handleFromPeer(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array): Promise<void>;
+    handleFromPeer(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string): Promise<void>;
     /** Returns true only when the frame cryptographically authenticated its sender. */
-    handleFromPeerChecked(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array): Promise<boolean>;
+    handleFromPeerChecked(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string): Promise<boolean> | boolean;
+    private handleHandshakePhase;
     private handleSessionAck;
     private recoverMissingSession;
     private handleEstablished;
     private selectReceiveFsp;
     private dispatchAuthenticatedRecord;
+    private handleLinkNegotiationData;
     private promotePendingSession;
     private deliverDatagram;
     private createResponderSetup;
@@ -70,27 +74,26 @@ export declare class FspSessionManager {
     private queueEarlyEstablishedRecord;
     private drainEarlyEstablishedRecords;
     private replaceRestartedSession;
+    private getEstablishedSession;
     private ensureSession;
     private findExistingSession;
     private initiateSession;
     private waitForSessionSetup;
+    private clearSetup;
     private resolveSessionSetup;
     private rejectSessionSetup;
-    private clearSetupWaiter;
+    private clearPendingResponder;
+    private teardownSession;
     private closeSessionHandles;
     private pendingInboundCount;
     private armInboundTimer;
-    private clearInboundTimer;
     private armPendingResponderTimer;
-    private clearPendingResponderTimer;
     private syncSessionRemoteKey;
     private indexSession;
-    private unindexSession;
-    private prunePreviousFsp;
     private directPeerForSession;
     private requestExtensions;
     private sendExtension;
     private sendDirectFsp;
+    private sendFragmentedDirectFsp;
 }
 export {};
-//# sourceMappingURL=FspSessionManager.d.ts.map

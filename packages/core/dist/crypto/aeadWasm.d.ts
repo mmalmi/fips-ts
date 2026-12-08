@@ -29,9 +29,7 @@ interface WasmHostOverride {
 }
 export declare function getWasmAeadKernel(): WasmAeadKernel | null;
 export declare function getActiveAeadBackend(): AeadBackend;
-export declare function canUseWasmAead(aadLen: number): boolean;
 export { AEAD_WASM_AAD_OFF, AEAD_WASM_DATA_OFF, AEAD_WASM_KEY_OFF, AEAD_WASM_MAX_AAD_LEN, AEAD_WASM_MAX_CT_LEN, AEAD_WASM_MAX_PT_LEN, AEAD_WASM_TAG_LEN, };
 /** Internal test hooks — not exported from the public @fips/core entrypoint. */
 export declare function _resetAeadBackendForTests(override?: WasmHostOverride | null): void;
 export declare function _getWasmLinearMemoryForTests(): Uint8Array | null;
-//# sourceMappingURL=aeadWasm.d.ts.map
