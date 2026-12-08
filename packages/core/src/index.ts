@@ -71,6 +71,7 @@ export {
   aeadSeal,
   aeadSealInto,
   getAeadBackend,
+  hkdfDerive,
   noiseNonce,
   randomBytes,
   ReplayWindow,

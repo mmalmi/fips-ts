@@ -24,6 +24,7 @@ import {
   AEAD_WASM_BYTE_LENGTH,
   AEAD_WASM_SHA256,
 } from "../src/crypto/aeadWasmBytes.js";
+import { hkdfDerive } from "../src/index.js";
 import { bytesEqual, fromHex, toHex } from "../src/codec/hex.js";
 
 function deterministicBytes(seedInit: number, length: number): Uint8Array {
@@ -340,5 +341,15 @@ describe("WASM SIMD128 ChaCha20-Poly1305 AEAD", () => {
     expect(getAeadBackend()).toBe("wasm-simd128");
     expect(aeadOpen(key, 1n, ct1, aad)).toEqual(pt);
     expect(aeadSeal(key, 1n, pt, aad)).toEqual(ct1);
+  });
+
+  it("exports hkdfDerive matching RFC 5869 Test Case 1 (HKDF-SHA256)", () => {
+    const ikm = fromHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    const salt = fromHex("000102030405060708090a0b0c");
+    const info = fromHex("f0f1f2f3f4f5f6f7f8f9");
+    const okm = hkdfDerive(ikm, salt, info, 42);
+    expect(toHex(okm)).toBe(
+      "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+    );
   });
 });
