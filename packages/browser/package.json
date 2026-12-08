@@ -1,6 +1,6 @@
 {
   "name": "@fips/browser",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fips/core": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-core-0.0.65.tgz"
+    "@fips/core": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.71/fips-core-0.0.66.tgz"
   },
   "devDependencies": {
     "typescript": "^5.7.3"
