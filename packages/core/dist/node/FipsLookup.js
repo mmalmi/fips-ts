@@ -71,6 +71,8 @@ export class FipsLookup {
         }));
     }
     async ensureFirstContactRoute(target, targetHex, targetPubkey) {
+        if (!this.cfg.isStarted())
+            throw new Error("FIPS node stopped");
         const existing = this.cfg.originLookups.get(targetHex);
         if (existing) {
             await existing.promise;

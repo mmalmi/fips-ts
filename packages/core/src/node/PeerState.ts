@@ -25,6 +25,8 @@ export interface AdjacentPeer {
   remoteAddr: TransportAddress;
   transport: Transport;
   link: FmpLink;
+  /** Monotonic time of the last authenticated receive on this carrier. */
+  lastAuthenticatedAtMs?: number;
   pendingResponderLink?: FmpLink;
   drainingResponderLinks?: Map<number, { link: FmpLink; expiresAtMs: number }>;
   abandonedInitiatorSessionIdx?: number;

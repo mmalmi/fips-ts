@@ -554,11 +554,11 @@ export class FipsRouting {
     let nextHop: AdjacentPeer | undefined;
     if (!previousHop) {
       try {
-        if (options?.targetPubkey && options.allowTransportResolve !== false) {
+        if (this.lookup.hasOriginPeers()) {
+          await this.lookup.refreshTransitRoute(destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
+        } else if (options?.targetPubkey && [...this.cfg.getPeers()].some(peer => peer.link.state === "established")) {
           // A reconnected carrier may receive its first tree advert after our send.
           await this.lookup.ensureFirstContactRoute(destAddr, destNodeHex, options.targetPubkey);
-        } else if (this.lookup.hasOriginPeers()) {
-          await this.lookup.refreshTransitRoute(destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
         }
         nextHop = this.nextHopFor(destNodeHex);
       } catch {

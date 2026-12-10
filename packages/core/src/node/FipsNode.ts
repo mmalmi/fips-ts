@@ -48,6 +48,7 @@ import { PeerAdmission } from "./PeerAdmission.js";
 const defaultRandom: RandomSource = { bytes: (n) => randomBytes(n) };
 const FMP_HANDSHAKE_RESEND_MS = 1_000;
 const FMP_HEARTBEAT_INTERVAL_MS = 5_000;
+const FMP_LINK_DEAD_TIMEOUT_MS = 30_000;
 
 export class FipsNode {
   readonly identity: FipsIdentity;
@@ -690,16 +691,30 @@ export class FipsNode {
     return peer.transport.send(peer.remoteAddr, peer.link.encryptOutgoing(payload, msgType));
   }
 
+  private closeSilentPeer(peer: AdjacentPeer): void {
+    const key = transportAddressKey(peer.remoteAddr);
+    if (this.peers.get(key) !== peer) return;
+    try {
+      void peer.transport.close?.(peer.remoteAddr).catch(error => this.logger.debug("close silent carrier", error));
+    } finally {
+      // A transport may already have emitted disconnected or installed a replacement.
+      if (this.peers.get(key) === peer) this.onTransportConn(peer.transport, { remoteAddr: peer.remoteAddr, state: "disconnected" });
+    }
+  }
+
   private async sendHeartbeats(): Promise<void> {
     await this.routing.refreshClientRole();
     const nowMs = performance.now();
     for (const peer of this.peers.values()) {
       pruneDrainingResponderLinks(peer, nowMs);
     }
-    const peers = [...this.peers.values()].filter(
-      (peer) => peer.link.state === "established",
-    );
+    const deadTimeoutMs = Math.max(FMP_LINK_DEAD_TIMEOUT_MS, 6 * this.heartbeatIntervalMs);
+    const peers = [...this.peers.values()].filter(peer => peer.link.state === "established");
     await Promise.allSettled(peers.map(async (peer) => {
+      if (peer.lastAuthenticatedAtMs !== undefined && nowMs - peer.lastAuthenticatedAtMs >= deadTimeoutMs) {
+        this.closeSilentPeer(peer);
+        return;
+      }
       this.admission.assertPeer(peer.pubkey);
       const frame = peer.link.encryptOutgoing(
         new Uint8Array(0),

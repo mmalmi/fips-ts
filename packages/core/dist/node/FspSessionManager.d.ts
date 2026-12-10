@@ -47,6 +47,8 @@ export declare class FspSessionManager {
         payload: Uint8Array;
     }): Promise<void>;
     private sendEstablishedDatagram;
+    private recordApplicationSend;
+    private transmitDatagram;
     sendEndpointData(args: {
         dst: string;
         payload: Uint8Array;
@@ -55,9 +57,9 @@ export declare class FspSessionManager {
     private sendEncryptedFrame;
     sendReceiverReports(): Promise<void>;
     sendLinkNegotiation(remotePubkeyHex: string, message: LinkNegotiationMessage): Promise<void>;
-    handleFromPeer(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string): Promise<void>;
+    handleFromPeer(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string, directCarrier?: boolean): Promise<void>;
     /** Returns true only when the frame cryptographically authenticated its sender. */
-    handleFromPeerChecked(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string): Promise<boolean> | boolean;
+    handleFromPeerChecked(peer: AdjacentPeer, srcNodeAddr: NodeAddr, fspFrame: Uint8Array, knownSrcHex?: string, directCarrier?: boolean): Promise<boolean> | boolean;
     private handleHandshakePhase;
     private handleSessionAck;
     private recoverMissingSession;
@@ -74,6 +76,7 @@ export declare class FspSessionManager {
     private queueEarlyEstablishedRecord;
     private drainEarlyEstablishedRecords;
     private replaceRestartedSession;
+    private expireIdleSession;
     private getEstablishedSession;
     private ensureSession;
     private findExistingSession;

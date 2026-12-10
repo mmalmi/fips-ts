@@ -80,7 +80,7 @@ export class FmpTransportPacketProcessor {
         if (!peer || peer.link.state !== "established" || peer.pubkey.length === 0) {
             throw new Error("direct FSP before adjacent link handshake complete");
         }
-        const result = this.cfg.sessionManager.handleFromPeer(peer, peerNodeAddr(peer), packet, peerNodeKey(peer));
+        const result = this.cfg.sessionManager.handleFromPeer(peer, peerNodeAddr(peer), packet, peerNodeKey(peer), true);
         if (result && result !== RESOLVED_VOID) {
             result.catch((error) => this.cfg.emitError(error, "direct-fsp"));
         }
@@ -143,6 +143,7 @@ export class FmpTransportPacketProcessor {
             replacedHandshake.resolve();
         }
         if (!wasEstablished) {
+            peer.lastAuthenticatedAtMs = performance.now();
             this.cfg.emitPeer(peerEvent(peer, "connected"));
             this.replayPendingLookupsAfterEstablishment(peer, replySent);
         }
@@ -324,8 +325,10 @@ export class FmpTransportPacketProcessor {
             this.cfg.peers.set(transportAddressKey(peer.remoteAddr), peer);
             this.cfg.logger.info("FMP peer restart detected", peer.pubkeyHex);
         }
-        if (!wasEstablished)
+        if (!wasEstablished) {
+            peer.lastAuthenticatedAtMs = performance.now();
             void this.confirmOutgoingHandshake(peer, remoteAddr);
+        }
         this.cfg.logger.debug("fips msg2 handled", remoteAddr.transport, remoteAddr.addr);
     }
     async confirmOutgoingHandshake(peer, remoteAddr) {
@@ -438,6 +441,8 @@ export class FmpTransportPacketProcessor {
         const { peer, link, promotePending } = match;
         this.cfg.assertPeerAllowed?.(peer.pubkey);
         const { msgType, payload } = link.decryptParsed(est);
+        if (peer === hintPeer && (peer.link === link || promotePending))
+            peer.lastAuthenticatedAtMs = performance.now();
         if (msgType === LinkMessageType.SenderReport && !this.pendingLinkReports.has(link)) {
             const report = link.receiverReportFor(payload);
             if (report) {
@@ -453,6 +458,7 @@ export class FmpTransportPacketProcessor {
         if (promotePending) {
             const previous = peer.link;
             peer.link = link;
+            peer.lastAuthenticatedAtMs ??= performance.now();
             this.pendingResponders.take(peer);
             // Announce again so the new initiator can confirm this authenticated carrier.
             peer.treeAnnounced = peer.filterAnnounced = false;

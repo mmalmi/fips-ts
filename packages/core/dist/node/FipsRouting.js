@@ -464,14 +464,18 @@ export class FipsRouting {
     async discoverNextHop(destAddr, destNodeHex, previousHop, options) {
         let nextHop;
         if (!previousHop) {
-            if (this.lookup.hasOriginPeers()) {
-                try {
+            try {
+                if (this.lookup.hasOriginPeers()) {
                     await this.lookup.refreshTransitRoute(destAddr, destNodeHex, undefined, 0, options?.targetPubkey);
-                    nextHop = this.nextHopFor(destNodeHex);
                 }
-                catch {
-                    // Fall through to transport resolution when permitted.
+                else if (options?.targetPubkey && [...this.cfg.getPeers()].some(peer => peer.link.state === "established")) {
+                    // A reconnected carrier may receive its first tree advert after our send.
+                    await this.lookup.ensureFirstContactRoute(destAddr, destNodeHex, options.targetPubkey);
                 }
+                nextHop = this.nextHopFor(destNodeHex);
+            }
+            catch {
+                // Fall through to transport resolution when permitted.
             }
             if (!nextHop && options?.allowTransportResolve !== false) {
                 await this.resolveRoute(destAddr, destNodeHex);

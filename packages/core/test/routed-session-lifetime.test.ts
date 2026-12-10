@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FMP_PHASE_MSG1, FipsNode, identityFromSecretKey, toHex,
-  type Transport, type TransportAddress, type TransportContext,
+  type LinkNegotiationMessage, type Transport, type TransportAddress, type TransportContext,
 } from '../src/index.js';
 import type { FspSession } from '../src/fsp/session.js';
 import type { AdjacentPeer } from '../src/node/PeerState.js';
@@ -12,6 +12,8 @@ class RoutedCarrier implements Transport {
   readonly closed = new Set<string>();
   sent = 0;
   holdMsg1 = false;
+  readonly negotiations: LinkNegotiationMessage[] = [];
+  async handleLinkNegotiation(_key: string, message: LinkNegotiationMessage) { this.negotiations.push(message); }
   constructor(readonly type: string, private readonly network: Map<string, RoutedCarrier>) {}
   async start(context: TransportContext) {
     this.context = context;
@@ -145,7 +147,7 @@ describe('routed FSP session lifetime', () => {
     expect(localSession.fsp.state).toBe('closed');
   });
 
-  it.each(['endpoint', 'datagram'])('reroutes an established %s send before a reconnected carrier advertises', async kind => {
+  it.each(['endpoint', 'datagram', 'negotiation'])('reroutes an established %s send before a reconnected carrier advertises', async kind => {
     const { local, seed, remote } = await fixture('tree');
     const remoteKey = toHex(remote.identity.publicKey);
     const seedAddress = { transport: 'websocket', addr: toHex(seed.identity.publicKey) };
@@ -158,9 +160,17 @@ describe('routed FSP session lifetime', () => {
     remote.node.on('datagram', event => remote.received.push(event.payload));
     await local.node.connect(seedAddress);
     const args = { dst: remoteKey, payload: new Uint8Array([9]) };
-    if (kind === 'endpoint') await local.node.sendEndpointData(args);
-    else await local.node.sendDatagram({ ...args, dstPort: 4242 });
-    await vi.waitFor(() => expect(remote.received.at(-1)).toEqual(args.payload));
+    if (kind === 'endpoint') {await local.node.sendEndpointData(args);}
+    else if (kind === 'datagram') {await local.node.sendDatagram({ ...args, dstPort: 4242 });}
+    else {
+      const now = Date.now();
+      await local.websocket.context!.sendLinkNegotiation!(remoteKey, { version: 1, negotiationId: 'restored',
+        linkType: 'websocket', kind: 'offer', createdAtMs: now, expiresAtMs: now + 60_000, payload: {} });
+    }
+    await vi.waitFor(() => {
+      if (kind === 'negotiation') expect(remote.websocket.negotiations.at(-1)?.negotiationId).toBe('restored');
+      else expect(remote.received.at(-1)).toEqual(args.payload);
+    });
     expect(inspect(local.node).sessionManager.sessions.get(toHex(remote.identity.nodeAddr))).toBe(session);
     expect(local.errors).toEqual([]);
   });

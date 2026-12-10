@@ -78,5 +78,6 @@ export declare class FipsNode {
     private rememberPeer;
     private removePeerPath;
     private sendLinkMessage;
+    private closeSilentPeer;
     private sendHeartbeats;
 }
