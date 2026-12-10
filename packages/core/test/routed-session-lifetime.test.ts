@@ -37,6 +37,9 @@ class RoutedCarrier implements Transport {
     this.closed.add(address.addr);
     this.context!.onConnectionState?.({ remoteAddr: address, state: 'disconnected' });
   }
+  restore(address: TransportAddress) {
+    this.closed.delete(address.addr);
+  }
 }
 
 interface SessionState { fsp: FspSession; currentKBit: boolean }
@@ -49,13 +52,13 @@ const inspect = (node: FipsNode) => node as unknown as NodeState;
 const active: FipsNode[] = [];
 afterEach(async () => { await Promise.all(active.splice(0).map(node => node.stop())); });
 
-async function fixture() {
+async function fixture(routingMode: 'tree' | 'reply_learned' = 'reply_learned') {
   const network = new Map<string, RoutedCarrier>();
   const nodes = await Promise.all([0x31, 0x32, 0x33].map(async value => {
     const identity = await identityFromSecretKey(new Uint8Array(32).fill(value));
     const websocket = new RoutedCarrier('websocket', network);
     const webrtc = new RoutedCarrier('webrtc', network);
-    const node = new FipsNode({ identity, transports: [websocket, webrtc], forwarding: true, routingMode: 'reply_learned' });
+    const node = new FipsNode({ identity, transports: [websocket, webrtc], forwarding: true, routingMode });
     const received: Uint8Array[] = [];
     const errors: unknown[] = [];
     node.on('endpointData', event => received.push((event as { payload: Uint8Array }).payload));
@@ -140,6 +143,33 @@ describe('routed FSP session lifetime', () => {
     local.webrtc.disconnect({ transport: 'webrtc', addr: toHex(remote.identity.publicKey) });
     expect(inspect(local.node).sessionManager.sessions.has(toHex(remote.identity.nodeAddr))).toBe(false);
     expect(localSession.fsp.state).toBe('closed');
+  });
+
+  it.each(['endpoint', 'datagram'])('reroutes an established %s send before a reconnected carrier advertises', async kind => {
+    const { local, seed, remote } = await fixture('tree');
+    const remoteKey = toHex(remote.identity.publicKey);
+    const seedAddress = { transport: 'websocket', addr: toHex(seed.identity.publicKey) };
+    const localAddress = { transport: 'websocket', addr: toHex(local.identity.publicKey) };
+    const session = inspect(local.node).sessionManager.sessions.get(toHex(remote.identity.nodeAddr))!;
+    local.websocket.disconnect(seedAddress);
+    seed.websocket.disconnect(localAddress);
+    local.websocket.restore(seedAddress);
+    seed.websocket.restore(localAddress);
+    remote.node.on('datagram', event => remote.received.push(event.payload));
+    await local.node.connect(seedAddress);
+    const args = { dst: remoteKey, payload: new Uint8Array([9]) };
+    if (kind === 'endpoint') await local.node.sendEndpointData(args);
+    else await local.node.sendDatagram({ ...args, dstPort: 4242 });
+    await vi.waitFor(() => expect(remote.received.at(-1)).toEqual(args.payload));
+    expect(inspect(local.node).sessionManager.sessions.get(toHex(remote.identity.nodeAddr))).toBe(session);
+    expect(local.errors).toEqual([]);
+  });
+
+  it('rejects a send on a stopped node without starting a fresh lookup', async () => {
+    const { local, remote } = await fixture('tree');
+    await local.node.stop();
+    await expect(local.node.sendEndpointData({ dst: toHex(remote.identity.publicKey), payload: new Uint8Array([2]) }))
+      .rejects.toThrow('FIPS node stopped');
   });
 
   it('still discards old endpoint keys after an authenticated remote process restart', async () => {

@@ -120,6 +120,7 @@ export class FipsLookup {
   }
 
   async ensureFirstContactRoute(target: NodeAddr, targetHex: string, targetPubkey: Uint8Array): Promise<void> {
+    if (!this.cfg.isStarted()) throw new Error("FIPS node stopped");
     const existing = this.cfg.originLookups.get(targetHex);
     if (existing) { await existing.promise; return; }
     this.assertLookupAllowed(targetHex);
