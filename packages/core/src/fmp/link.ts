@@ -27,6 +27,7 @@ import {
   encodeFmpMsg2,
   FMP_AEAD_TAG_LEN,
   FMP_ESTABLISHED_HEADER_LEN,
+  FMP_FLAG_KEY_EPOCH,
   FMP_INNER_DATA,
   FMP_INNER_KEEPALIVE,
   FMP_PHASE_ESTABLISHED,
@@ -73,6 +74,7 @@ export class FmpLink {
 
   remotePubkey?: Uint8Array;
   remoteSessionIdx?: number;
+  currentKBit = false;
   remoteEpoch?: Uint8Array;
 
   private hs?: NoiseHandshake;
@@ -210,7 +212,11 @@ export class FmpLink {
     if (innerLen > MAX_TRANSPORT_PLAINTEXT) throw new RangeError("Noise plaintext too large");
     const counter = this.txCounter++;
     const out = new Uint8Array(FMP_ESTABLISHED_HEADER_LEN + innerLen + FMP_AEAD_TAG_LEN);
-    writeFmpEstablishedHeader(out, { flags: 0, receiverIdx: this.remoteSessionIdx, counter }, innerLen);
+    writeFmpEstablishedHeader(
+      out,
+      { flags: this.currentKBit ? FMP_FLAG_KEY_EPOCH : 0, receiverIdx: this.remoteSessionIdx, counter },
+      innerLen,
+    );
     writeU32le(out, FMP_ESTABLISHED_HEADER_LEN, Math.floor(performance.now() - this.sessionStartMs) >>> 0);
     out[FMP_ESTABLISHED_HEADER_LEN + 4] = msgType & 0xff;
     out.set(payload, FMP_ESTABLISHED_HEADER_LEN + 5);
@@ -262,6 +268,7 @@ export class FmpLink {
       },
     );
     this.rxReplay.accept(est.counter);
+    this.currentKBit = (est.flags & FMP_FLAG_KEY_EPOCH) !== 0;
     if (!payload) throw new Error("FMP inner packet too short");
     this.receiverReports.recordPacket(
       est.counter,

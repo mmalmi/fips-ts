@@ -153,6 +153,7 @@ export {
 
 export {
   FMP_ESTABLISHED_HEADER_LEN,
+  FMP_FLAG_KEY_EPOCH,
   FMP_INNER_DATA,
   FMP_INNER_KEEPALIVE,
   FMP_MSG1_TOTAL_LEN,
@@ -194,13 +195,17 @@ export {
   FSP_FLAG_K,
   FSP_FLAG_U,
   FSP_INNER_HEADER_LEN,
+  FSP_MSG_COORDS_REQUIRED,
   FSP_MSG_DATA,
   FSP_MSG_ENDPOINT_DATA,
   FSP_MSG_KEEPALIVE,
+  FSP_MSG_MTU_EXCEEDED,
+  FSP_MSG_PATH_BROKEN,
   FSP_PHASE_ESTABLISHED,
   FSP_PHASE_MSG1,
   FSP_PHASE_MSG2,
   FSP_PHASE_MSG3,
+  MAX_WIRE_COORD_DEPTH,
   NOISE_XK_MSG1_LEN,
   NOISE_XK_MSG2_LEN,
   NOISE_XK_MSG3_LEN,
@@ -215,8 +220,10 @@ export {
   encodeFspInner,
   isDirectFspEstablished,
   parseFspEstablished,
+  parseFspRoutingError,
   peekFspPhase,
   type DataPacket,
+  type FspRoutingError,
 } from "./fsp/wire.js";
 
 export { FspSession } from "./fsp/session.js";

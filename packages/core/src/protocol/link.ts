@@ -78,6 +78,8 @@ export const DisconnectReason = {
   TransportFailure: 0x03,
   ResourceExhaustion: 0x04,
   SecurityViolation: 0x05,
+  ConfigurationChange: 0x06,
+  Timeout: 0x07,
   Other: 0xff,
 } as const;
 
@@ -88,6 +90,8 @@ const DISCONNECT_REASON_BYTES = new Set<number>([
   DisconnectReason.TransportFailure,
   DisconnectReason.ResourceExhaustion,
   DisconnectReason.SecurityViolation,
+  DisconnectReason.ConfigurationChange,
+  DisconnectReason.Timeout,
   DisconnectReason.Other,
 ]);
 

@@ -110,6 +110,22 @@ describe("WebRTC transport security regressions", () => {
       createdAtMs: 20_000, expiresAtMs: 20_000,
       payload: { sdp: "v=0" },
     }, baseCtx)).toThrow(SignalValidationError);
+
+    // Rust answers echo the browser offer's expiresAtMs alongside Rust's own
+    // createdAtMs; a small positive browser clock skew must still validate.
+    const skewedAnswer = validateWebRtcSignal({
+      version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "answer",
+      createdAtMs: 5_000, expiresAtMs: 70_000,
+      payload: { sdp: "v=0" },
+    }, baseCtx);
+    expect(skewedAnswer.kind).toBe("answer");
+
+    // Answers still cannot extend expiry past SIGNAL_TTL_MS ahead of local now.
+    expect(() => validateWebRtcSignal({
+      version: 1, negotiationId: "neg-1", linkType: "webrtc", kind: "answer",
+      createdAtMs: 10_000, expiresAtMs: 70_001,
+      payload: { sdp: "v=0" },
+    }, baseCtx)).toThrow(/lifetime/);
   });
 
   it("rejects cross-peer reject signals for another peer's pending dial", async () => {

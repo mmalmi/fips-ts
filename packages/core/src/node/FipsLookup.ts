@@ -39,6 +39,7 @@ export interface FipsLookupConfig {
   lookupReversePaths: Map<string, LookupReversePath>;
   assertNodeAllowed?: (nodeAddr: NodeAddr) => void;
   getCoords: () => NodeAddr[];
+  treeRoot?: () => NodeAddr;
   getPeers: () => Iterable<AdjacentPeer>;
   getPeerByPubkey: (pubkeyHex: string) => AdjacentPeer | undefined;
   getPeerByNodeAddr: (nodeAddrHex: string) => AdjacentPeer | undefined;
@@ -344,7 +345,10 @@ export class FipsLookup {
     }
     const nextMtu = Math.min(response.pathMtu, frameCapacity(sourcePeer), frameCapacity(reverse.peer));
     if (nextMtu < reverse.request.minMtu) return;
-    this.cfg.cacheCoordinates(response.target, response.targetCoords);
+    const localRoot = this.cfg.routingMode === "tree" ? this.cfg.treeRoot?.() : undefined;
+    if (!localRoot || bytesEqual(response.targetCoords.at(-1)!, localRoot)) {
+      this.cfg.cacheCoordinates(response.target, response.targetCoords);
+    }
     this.cfg.learnReverseRoute(nodeAddrToHex(response.target), sourcePeer, Math.min(response.pathMtu, frameCapacity(sourcePeer)), nowMs);
     this.cfg.lookupReversePaths.delete(reverseKey);
     response.pathMtu = nextMtu;
@@ -368,6 +372,12 @@ export class FipsLookup {
     }
     if (!bytesEqual(response.targetCoords[0]!, response.target)) {
       this.cfg.logger.warn("lookup response coordinates do not start at target", pending.targetHex);
+      return true;
+    }
+    const localRoot = this.cfg.routingMode === "tree" ? this.cfg.treeRoot?.() : undefined;
+    if (localRoot && peerNodeKey(sourcePeer) !== pending.targetHex
+      && !bytesEqual(response.targetCoords.at(-1)!, localRoot)) {
+      this.cfg.logger.debug("ignoring foreign-root lookup response", pending.targetHex);
       return true;
     }
     this.cfg.cacheCoordinates(response.target, response.targetCoords);

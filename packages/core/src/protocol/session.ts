@@ -92,8 +92,13 @@ function encodeCoords(coords: NodeAddr[], w: BinaryWriter): void {
   }
 }
 
+const MAX_SESSION_COORD_DEPTH = 64;
+
 function decodeCoords(r: BinaryReader): NodeAddr[] {
   const count = r.u16le();
+  if (count === 0 || count > MAX_SESSION_COORD_DEPTH) {
+    throw new Error(`session coordinate count out of range: ${count}`);
+  }
   const coords: NodeAddr[] = [];
   for (let i = 0; i < count; i++) coords.push(r.bytes(16));
   return coords;

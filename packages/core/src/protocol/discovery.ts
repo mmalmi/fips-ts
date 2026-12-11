@@ -80,9 +80,13 @@ export function lookupResponseProofBytes(
   return writer.toBytes();
 }
 
+const MAX_LOOKUP_COORD_DEPTH = 64;
+
 function decodeCoords(reader: BinaryReader): NodeAddr[] {
   const count = reader.u16le();
-  if (count === 0) throw new Error("lookup coordinates must not be empty");
+  if (count === 0 || count > MAX_LOOKUP_COORD_DEPTH) {
+    throw new Error(`lookup coordinates count is out of range: ${count}`);
+  }
   const coords: NodeAddr[] = [];
   for (let index = 0; index < count; index += 1) {
     coords.push(nodeAddrFromSlice(reader.bytes(16)));
@@ -91,7 +95,7 @@ function decodeCoords(reader: BinaryReader): NodeAddr[] {
 }
 
 function encodeCoords(writer: BinaryWriter, coords: NodeAddr[]): void {
-  if (coords.length === 0 || coords.length > 0xffff) {
+  if (coords.length === 0 || coords.length > MAX_LOOKUP_COORD_DEPTH) {
     throw new Error("lookup coordinates count is out of range");
   }
   writer.u16le(coords.length);

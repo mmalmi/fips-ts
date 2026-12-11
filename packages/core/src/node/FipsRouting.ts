@@ -1,7 +1,9 @@
+import { writeU16le } from "../codec/binary.js";
 import { bytesEqual } from "../codec/hex.js";
 import type { FipsIdentity } from "../identity/index.js";
 import { nodeAddrToHex, type NodeAddr } from "../nodeaddr/index.js";
 import {
+  decodeDisconnect,
   encodeSessionDatagramPayload,
   LinkMessageType,
   parseSessionDatagramPayload,
@@ -64,6 +66,7 @@ interface FipsRoutingConfig {
   handleLocalSession: (
     peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array,
   ) => Promise<void | boolean> | void | boolean;
+  onPeerDisconnect?: (peer: AdjacentPeer, reason: number) => void;
   emitError: (error: Error, where: string) => void;
   isStarted: () => boolean;
 }
@@ -115,7 +118,7 @@ export class FipsRouting {
       defaultRoute: cfg.defaultRoute, transports: cfg.transports, logger: cfg.logger,
       randomBytes: cfg.randomBytes, originLookups: this.originLookups,
       lookupReversePaths: this.lookupReversePaths, assertNodeAllowed: cfg.assertNodeAllowed,
-      getCoords: () => this.coords, getPeers: cfg.getPeers,
+      getCoords: () => this.coords, treeRoot: () => this.treeState.root, getPeers: cfg.getPeers,
       getPeerByPubkey: cfg.getPeerByPubkey, getPeerByNodeAddr: cfg.getPeerByNodeAddr,
       isTreePeer: (nodeAddr, nodeHex) => this.treeState.isTreePeer(nodeAddr, nodeHex),
       nextHopFor: (destHex, excluded, minMtu) => this.nextHopFor(destHex, excluded, minMtu),
@@ -193,6 +196,11 @@ export class FipsRouting {
         case LinkMessageType.FilterAnnounce: return this.bloomRouting.handle(peer, payload);
         case LinkMessageType.LookupRequest: return this.lookup.handleIncomingRequest(peer, payload);
         case LinkMessageType.LookupResponse: return this.lookup.handleResponse(peer, payload);
+        case LinkMessageType.Disconnect: {
+          const disconnect = decodeDisconnect(payload);
+          this.cfg.onPeerDisconnect?.(peer, disconnect.reason);
+          return RESOLVED_VOID;
+        }
         default:
           if (!isKnownUnhandledLinkMessage(msgType)) this.cfg.logger.warn("unsupported FMP link message", msgType);
           return RESOLVED_VOID;
@@ -376,7 +384,7 @@ export class FipsRouting {
     options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array; destNodeHex?: string },
   ): Promise<void> {
     return this.sendSessionDatagram({
-      ttl: 64, pathMtu: FSP_DEFAULT_PATH_MTU,
+      ttl: 64, pathMtu: 0xffff,
       srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
     }, undefined, options);
   }
@@ -385,7 +393,7 @@ export class FipsRouting {
     const nextHop = (this.cfg.routingMode === "tree" ? this.nextHopFor(nodeAddrToHex(remoteNodeAddr)) : undefined)
       ?? previousHop;
     return this.sendSessionDatagramVia(nextHop, {
-      ttl: 64, pathMtu: FSP_DEFAULT_PATH_MTU,
+      ttl: 64, pathMtu: 0xffff,
       srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
     });
   }
@@ -393,6 +401,7 @@ export class FipsRouting {
   private sendSessionDatagramVia(
     peer: AdjacentPeer, datagram: SessionDatagram, rawPayload?: Uint8Array,
   ): Promise<void> {
+    const pathMtu = Math.min(datagram.pathMtu, Math.min(0xffff, frameCapacity(peer)));
     if (this.debugEnabled) {
       this.cfg.logger.debug(
         "session datagram routed", nodeAddrToHex(datagram.srcAddr), nodeAddrToHex(datagram.destAddr),
@@ -400,9 +409,36 @@ export class FipsRouting {
         peer.remoteAddr.transport, peer.remoteAddr.addr,
       );
     }
-    return this.cfg.sendLinkMessage(
-      peer, LinkMessageType.SessionDatagram, rawPayload ?? encodeSessionDatagramPayload(datagram),
+    let encoded = rawPayload;
+    if (encoded) {
+      writeU16le(encoded, 1, pathMtu);
+    } else {
+      encoded = encodeSessionDatagramPayload(
+        pathMtu === datagram.pathMtu ? datagram : { ...datagram, pathMtu },
+      );
+    }
+    return this.cfg.sendLinkMessage(peer, LinkMessageType.SessionDatagram, encoded);
+  }
+
+  handlePathBroken(destHex: string, peer: AdjacentPeer, reporterIsAdjacent: boolean): void {
+    this.learnedRoutes.recordFailure(destHex, peerNodeKey(peer));
+    if (reporterIsAdjacent) {
+      this.coordCache.delete(destHex);
+      this.treeHopCache.delete(destHex);
+    }
+  }
+
+  handleMtuExceeded(destHex: string, peer: AdjacentPeer, mtu: number): void {
+    const clamped = Math.max(256, Math.min(0xffff, mtu));
+    this.learnedRoutes.clampPathMtu(
+      destHex, peerNodeKey(peer), clamped, performance.now(),
+      REPLY_LEARNED_ROUTE_TTL_SECONDS, MAX_REPLY_LEARNED_ROUTES_PER_DESTINATION,
     );
+  }
+
+  refreshRouteFromError(destAddr: NodeAddr, destHex: string, targetPubkey: Uint8Array): void {
+    if (!this.cfg.isStarted() || !this.lookup.hasOriginPeers()) return;
+    void this.lookup.refreshTransitRoute(destAddr, destHex, undefined, 0, targetPubkey).catch(() => undefined);
   }
 
   learnReverseRoute(destinationNodeHex: string, nextHop: AdjacentPeer, pathMtu?: number, nowMs = performance.now()): void {
@@ -532,12 +568,16 @@ export class FipsRouting {
   ): Promise<void> {
     let nextHop = initialHop ?? await this.discoverNextHop(datagram.destAddr, destNodeHex, previousHop, options);
     if (typeof datagram.payload !== "function") {
-      const hop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, datagram.payload.length, previousHop, nowMs);
+      const hop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, datagram.payload.length, {
+        previousHop, nowMs, targetPubkey: options?.targetPubkey,
+      });
       await this.sendSessionDatagramVia(hop, datagram as SessionDatagram, options?.rawPayload);
       return;
     }
     for (const payload of datagram.payload(nextHop)) {
-      nextHop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, payload.length, previousHop, nowMs);
+      nextHop = await this.ensureHopMtu(datagram.destAddr, destNodeHex, nextHop, payload.length, {
+        previousHop, nowMs, targetPubkey: options?.targetPubkey,
+      });
       await this.sendSessionDatagramVia(nextHop, {
         ttl: datagram.ttl, pathMtu: datagram.pathMtu,
         srcAddr: datagram.srcAddr, destAddr: datagram.destAddr, payload,
@@ -581,16 +621,17 @@ export class FipsRouting {
     destNodeHex: string,
     hop: AdjacentPeer,
     payloadLen: number,
-    previousHop: AdjacentPeer | undefined,
-    nowMs: number,
+    ctx: { previousHop?: AdjacentPeer; nowMs: number; targetPubkey?: Uint8Array },
   ): Promise<AdjacentPeer> {
     const minMtu = payloadLen + ROUTED_FRAME_OVERHEAD;
-    const t = nowMs || performance.now();
+    const t = ctx.nowMs || performance.now();
     if (this.pathMtuFor(destNodeHex, hop, t) >= minMtu) return hop;
-    let fallback = this.nextHopFor(destNodeHex, previousHop, minMtu, t);
+    let fallback = this.nextHopFor(destNodeHex, ctx.previousHop, minMtu, t);
     if (!fallback) {
-      const resolved = await this.lookup.refreshTransitRoute(destAddr, destNodeHex, previousHop, minMtu);
-      fallback = selectCarrier(this.cfg.getPeerByNodeAddr(resolved ?? ""), this.cfg.getPeers(), previousHop, minMtu);
+      const resolved = await this.lookup.refreshTransitRoute(
+        destAddr, destNodeHex, ctx.previousHop, minMtu, ctx.targetPubkey,
+      );
+      fallback = selectCarrier(this.cfg.getPeerByNodeAddr(resolved ?? ""), this.cfg.getPeers(), ctx.previousHop, minMtu);
     }
     if (!fallback) throw new Error(`no route to ${destNodeHex} with MTU ${minMtu}`);
     return fallback;

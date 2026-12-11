@@ -131,7 +131,6 @@ export function nextClientRoleMessage(
 export function isKnownUnhandledLinkMessage(msgType: number): boolean {
   return (
     msgType === LinkMessageType.Heartbeat
-    || msgType === LinkMessageType.Disconnect
     || msgType === LinkMessageType.SenderReport
     || msgType === LinkMessageType.ReceiverReport
     || msgType === LinkMessageType.TreeAnnounce

@@ -32,6 +32,9 @@ export const FMP_PHASE_ESTABLISHED = 0x0;
 export const FMP_PHASE_MSG1 = 0x1;
 export const FMP_PHASE_MSG2 = 0x2;
 
+/** Key epoch flag in FMP established outer flags (matches Rust FLAG_KEY_EPOCH). */
+export const FMP_FLAG_KEY_EPOCH = 0x01;
+
 export const NOISE_IK_MSG1_LEN = 106;
 export const NOISE_IK_MSG2_LEN = 57;
 
