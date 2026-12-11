@@ -17,7 +17,7 @@ import { readU32le, writeU32le } from "../codec/binary.js";
 import { bytesEqual } from "../codec/hex.js";
 import { NoiseHandshake } from "../noise/index.js";
 import { FmpReceiverReports } from "./receiverReports.js";
-import { decodeFmpMsg1, decodeFmpMsg2, encodeFmpMsg1, encodeFmpMsg2, FMP_AEAD_TAG_LEN, FMP_ESTABLISHED_HEADER_LEN, FMP_INNER_DATA, FMP_INNER_KEEPALIVE, FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2, NOISE_IK_MSG1_LEN, NOISE_IK_MSG2_LEN, parseFmpEstablished, writeFmpEstablishedHeader, } from "./wire.js";
+import { decodeFmpMsg1, decodeFmpMsg2, encodeFmpMsg1, encodeFmpMsg2, FMP_AEAD_TAG_LEN, FMP_ESTABLISHED_HEADER_LEN, FMP_FLAG_KEY_EPOCH, FMP_INNER_DATA, FMP_INNER_KEEPALIVE, FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2, NOISE_IK_MSG1_LEN, NOISE_IK_MSG2_LEN, parseFmpEstablished, writeFmpEstablishedHeader, } from "./wire.js";
 /** 8-byte epoch payload carried inside each FMP handshake step. */
 const EPOCH_PAYLOAD_LEN = 8;
 export class FmpLink {
@@ -27,6 +27,7 @@ export class FmpLink {
     localEpoch;
     remotePubkey;
     remoteSessionIdx;
+    currentKBit = false;
     remoteEpoch;
     hs;
     tx;
@@ -163,7 +164,7 @@ export class FmpLink {
             throw new RangeError("Noise plaintext too large");
         const counter = this.txCounter++;
         const out = new Uint8Array(FMP_ESTABLISHED_HEADER_LEN + innerLen + FMP_AEAD_TAG_LEN);
-        writeFmpEstablishedHeader(out, { flags: 0, receiverIdx: this.remoteSessionIdx, counter }, innerLen);
+        writeFmpEstablishedHeader(out, { flags: this.currentKBit ? FMP_FLAG_KEY_EPOCH : 0, receiverIdx: this.remoteSessionIdx, counter }, innerLen);
         writeU32le(out, FMP_ESTABLISHED_HEADER_LEN, Math.floor(performance.now() - this.sessionStartMs) >>> 0);
         out[FMP_ESTABLISHED_HEADER_LEN + 4] = msgType & 0xff;
         out.set(payload, FMP_ESTABLISHED_HEADER_LEN + 5);
@@ -199,6 +200,7 @@ export class FmpLink {
             payload = plaintext.slice(5);
         });
         this.rxReplay.accept(est.counter);
+        this.currentKBit = (est.flags & FMP_FLAG_KEY_EPOCH) !== 0;
         if (!payload)
             throw new Error("FMP inner packet too short");
         this.receiverReports.recordPacket(est.counter, timestamp, est.aad.length + est.ciphertext.length, performance.now(), (est.flags & 0x02) !== 0);

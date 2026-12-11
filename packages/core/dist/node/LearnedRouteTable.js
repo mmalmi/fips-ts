@@ -72,6 +72,17 @@ export class LearnedRouteTable {
         route.score = Math.max(route.score * 0.5, MIN_ROUTE_SCORE);
         route.currentWeight = Math.min(route.currentWeight, 0);
     }
+    clampPathMtu(destination, nextHop, mtu, nowMs, ttlSeconds, maxRoutesPerDestination) {
+        const existing = this.routes.get(destination)?.find((candidate) => candidate.nextHop === nextHop);
+        if (existing) {
+            const expiresAtMs = nowMs + ttlSeconds * 1_000;
+            const current = (existing.pathMtuExpiresAtMs ?? 0) > nowMs ? existing.pathMtu : undefined;
+            existing.pathMtu = current === undefined ? mtu : Math.min(current, mtu);
+            existing.pathMtuExpiresAtMs = expiresAtMs;
+            return;
+        }
+        this.learn(destination, nextHop, nowMs, ttlSeconds, maxRoutesPerDestination, mtu);
+    }
     selectNextHop(destination, nowMs, canSend) {
         const routes = this.routes.get(destination);
         if (!routes)

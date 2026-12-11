@@ -22,6 +22,7 @@ interface FipsRoutingConfig {
     sendLinkMessage: (peer: AdjacentPeer, msgType: number, payload: Uint8Array) => Promise<void>;
     connectKnownPeer: (transport: Transport, remoteAddr: TransportAddress, remotePubkey: Uint8Array) => Promise<void>;
     handleLocalSession: (peer: AdjacentPeer, srcNodeAddr: NodeAddr, payload: Uint8Array) => Promise<void | boolean> | void | boolean;
+    onPeerDisconnect?: (peer: AdjacentPeer, reason: number) => void;
     emitError: (error: Error, where: string) => void;
     isStarted: () => boolean;
 }
@@ -79,6 +80,9 @@ export declare class FipsRouting {
     }): Promise<void>;
     sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void>;
     private sendSessionDatagramVia;
+    handlePathBroken(destHex: string, peer: AdjacentPeer, reporterIsAdjacent: boolean): void;
+    handleMtuExceeded(destHex: string, peer: AdjacentPeer, mtu: number): void;
+    refreshRouteFromError(destAddr: NodeAddr, destHex: string, targetPubkey: Uint8Array): void;
     learnReverseRoute(destinationNodeHex: string, nextHop: AdjacentPeer, pathMtu?: number, nowMs?: number): void;
     private broadcastTreeAnnounce;
     private sendTreeAnnounceToAll;

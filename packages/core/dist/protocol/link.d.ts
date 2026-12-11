@@ -34,6 +34,8 @@ export declare const DisconnectReason: {
     readonly TransportFailure: 3;
     readonly ResourceExhaustion: 4;
     readonly SecurityViolation: 5;
+    readonly ConfigurationChange: 6;
+    readonly Timeout: 7;
     readonly Other: 255;
 };
 /** Returns a known reason byte or `Other` (0xff) for unknown bytes — matches Rust. */

@@ -95,7 +95,6 @@ export function nextClientRoleMessage(peer, allowLegacyProbe, nextSequence) {
 }
 export function isKnownUnhandledLinkMessage(msgType) {
     return (msgType === LinkMessageType.Heartbeat
-        || msgType === LinkMessageType.Disconnect
         || msgType === LinkMessageType.SenderReport
         || msgType === LinkMessageType.ReceiverReport
         || msgType === LinkMessageType.TreeAnnounce

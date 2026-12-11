@@ -63,8 +63,12 @@ function encodeCoords(coords, w) {
         w.bytes(addr);
     }
 }
+const MAX_SESSION_COORD_DEPTH = 64;
 function decodeCoords(r) {
     const count = r.u16le();
+    if (count === 0 || count > MAX_SESSION_COORD_DEPTH) {
+        throw new Error(`session coordinate count out of range: ${count}`);
+    }
     const coords = [];
     for (let i = 0; i < count; i++)
         coords.push(r.bytes(16));

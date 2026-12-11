@@ -11,6 +11,7 @@ export declare class LearnedRouteTable {
     get hasAny(): boolean;
     pathMtu(destination: string, nextHop: string, nowMs: number): number | undefined;
     recordFailure(destination: string, nextHop: string): void;
+    clampPathMtu(destination: string, nextHop: string, mtu: number, nowMs: number, ttlSeconds: number, maxRoutesPerDestination: number): void;
     selectNextHop(destination: string, nowMs: number, canSend: (nextHop: string) => boolean): string | undefined;
     has(destination: string, nowMs?: number): boolean;
     clear(): void;

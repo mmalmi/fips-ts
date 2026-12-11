@@ -36,6 +36,11 @@ export declare const FSP_MSG_COORDS_WARMUP = 20;
 export declare const FSP_MSG_ENDPOINT_DATA = 21;
 export declare const FSP_MSG_TRAVERSAL_OFFER = 22;
 export declare const FSP_MSG_TRAVERSAL_ANSWER = 23;
+export declare const FSP_MSG_COORDS_REQUIRED = 32;
+export declare const FSP_MSG_PATH_BROKEN = 33;
+export declare const FSP_MSG_MTU_EXCEEDED = 34;
+/** Maximum tree coordinate depth accepted on the wire (matches Rust MAX_WIRE_COORD_DEPTH). */
+export declare const MAX_WIRE_COORD_DEPTH = 64;
 export type FspCommonPrefix = FmpCommonPrefix;
 export declare const encodeFspCommonPrefix: typeof encodeCommonPrefix;
 export declare const decodeFspCommonPrefix: typeof decodeCommonPrefix;
@@ -68,6 +73,22 @@ export interface ParsedFspEstablished extends FspEstablished {
 }
 /** Zero-copy FSP established frame parser for internal hot paths. */
 export declare function parseFspEstablished(buf: Uint8Array, includeCoords?: boolean): ParsedFspEstablished;
+export type FspRoutingError = {
+    kind: "coordsRequired";
+    destAddr: Uint8Array;
+    reporter: Uint8Array;
+} | {
+    kind: "pathBroken";
+    destAddr: Uint8Array;
+    reporter: Uint8Array;
+} | {
+    kind: "mtuExceeded";
+    destAddr: Uint8Array;
+    reporter: Uint8Array;
+    mtu: number;
+};
+/** Parse a plaintext FSP routing error signal (phase 0x0 with FSP_FLAG_U). */
+export declare function parseFspRoutingError(buf: Uint8Array): FspRoutingError;
 export declare function decodeFspEstablished(buf: Uint8Array): FspEstablished;
 export interface FspInnerPacket {
     timestamp: number;

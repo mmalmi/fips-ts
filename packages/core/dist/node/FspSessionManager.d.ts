@@ -64,7 +64,8 @@ export declare class FspSessionManager {
     private handleSessionAck;
     private recoverMissingSession;
     private handleEstablished;
-    private selectReceiveFsp;
+    private applyOpenedEpoch;
+    private adoptPeerKBit;
     private dispatchAuthenticatedRecord;
     private handleLinkNegotiationData;
     private promotePendingSession;

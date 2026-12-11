@@ -37,6 +37,11 @@ export const FSP_MSG_COORDS_WARMUP = 0x14;
 export const FSP_MSG_ENDPOINT_DATA = 0x15; // App endpoint payload without service ports
 export const FSP_MSG_TRAVERSAL_OFFER = 0x16;
 export const FSP_MSG_TRAVERSAL_ANSWER = 0x17;
+export const FSP_MSG_COORDS_REQUIRED = 0x20;
+export const FSP_MSG_PATH_BROKEN = 0x21;
+export const FSP_MSG_MTU_EXCEEDED = 0x22;
+/** Maximum tree coordinate depth accepted on the wire (matches Rust MAX_WIRE_COORD_DEPTH). */
+export const MAX_WIRE_COORD_DEPTH = 64;
 export const encodeFspCommonPrefix = encodeCommonPrefix;
 export const decodeFspCommonPrefix = decodeCommonPrefix;
 /** Rust carries adjacent established FSP records directly when this flag is set. */
@@ -153,6 +158,42 @@ export function parseFspEstablished(buf, includeCoords = true) {
         ciphertext,
     };
 }
+/** Parse a plaintext FSP routing error signal (phase 0x0 with FSP_FLAG_U). */
+export function parseFspRoutingError(buf) {
+    if (buf.length < 38)
+        throw new Error(`FSP routing error too short: ${buf.length}`);
+    if ((buf[0] >>> 4) !== FSP_VERSION)
+        throw new Error("bad FSP version");
+    if ((buf[0] & 0xf) !== FSP_PHASE_ESTABLISHED)
+        throw new Error("not FSP error phase");
+    if (buf[1] !== FSP_FLAG_U)
+        throw new Error("unexpected FSP routing error flags");
+    const payloadLen = readU16le(buf, 2);
+    if (payloadLen !== buf.length - 4)
+        throw new Error("FSP routing error payload_len mismatch");
+    const msgType = buf[4];
+    if (buf[5] !== 0)
+        throw new Error("non-zero reserved flags in FSP routing error");
+    const destAddr = buf.subarray(6, 22);
+    const reporter = buf.subarray(22, 38);
+    if (msgType === FSP_MSG_COORDS_REQUIRED) {
+        if (buf.length !== 38)
+            throw new Error("unexpected CoordsRequired length");
+        return { kind: "coordsRequired", destAddr, reporter };
+    }
+    if (msgType === FSP_MSG_PATH_BROKEN) {
+        const coords = decodeOptionalCoords(buf, 38, false);
+        if (38 + coords.bytesRead !== buf.length)
+            throw new Error("trailing bytes in PathBroken");
+        return { kind: "pathBroken", destAddr, reporter };
+    }
+    if (msgType === FSP_MSG_MTU_EXCEEDED) {
+        if (buf.length !== 40)
+            throw new Error("unexpected MtuExceeded length");
+        return { kind: "mtuExceeded", destAddr, reporter, mtu: readU16le(buf, 38) };
+    }
+    throw new Error(`unknown FSP routing error msg_type 0x${msgType.toString(16)}`);
+}
 export function decodeFspEstablished(buf) {
     const { flags, counter, payloadLen, srcCoords, destCoords, ciphertext } = parseFspEstablished(buf, true);
     return { flags, counter, payloadLen, srcCoords, destCoords, ciphertext: ciphertext.slice() };
@@ -220,6 +261,9 @@ function decodeOptionalCoords(buf, offset, copy) {
         throw new Error("FSP coordinate field too short");
     }
     const count = readU16le(buf, offset);
+    if (count > MAX_WIRE_COORD_DEPTH) {
+        throw new Error(`FSP coordinate depth exceeds maximum ${MAX_WIRE_COORD_DEPTH}: ${count}`);
+    }
     const len = 2 + count * 16;
     if (buf.length < offset + len) {
         throw new Error("FSP coordinate entries truncated");

@@ -36,8 +36,15 @@ export function validateWebRtcSignal(message, ctx) {
     if (message.expiresAtMs <= message.createdAtMs) {
         throw new SignalValidationError("signal expiresAtMs must be after createdAtMs");
     }
-    if (!Number.isSafeInteger(message.expiresAtMs) || !Number.isSafeInteger(message.createdAtMs)
-        || message.expiresAtMs - message.createdAtMs > SIGNAL_TTL_MS) {
+    if (!Number.isSafeInteger(message.expiresAtMs) || !Number.isSafeInteger(message.createdAtMs)) {
+        throw new SignalValidationError("invalid WebRTC signal lifetime");
+    }
+    // Peers answering our offer may echo our offer's expiresAtMs alongside their
+    // own createdAtMs; allow bounded clock skew on non-offer replies while still
+    // capping expiry to SIGNAL_TTL_MS ahead of our local clock.
+    const maxLifetimeMs = message.kind === "offer" ? SIGNAL_TTL_MS : SIGNAL_TTL_MS * 2;
+    if (message.expiresAtMs - message.createdAtMs > maxLifetimeMs
+        || (message.kind !== "offer" && message.expiresAtMs > ctx.nowMs + SIGNAL_TTL_MS)) {
         throw new SignalValidationError("invalid WebRTC signal lifetime");
     }
     if (message.createdAtMs > ctx.nowMs + SIGNAL_TTL_MS) {

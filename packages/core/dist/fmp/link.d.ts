@@ -39,6 +39,7 @@ export declare class FmpLink {
     readonly localEpoch: Uint8Array;
     remotePubkey?: Uint8Array;
     remoteSessionIdx?: number;
+    currentKBit: boolean;
     remoteEpoch?: Uint8Array;
     private hs?;
     private tx?;

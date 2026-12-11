@@ -25,11 +25,13 @@ export declare class FmpTransportPacketProcessor {
     private readonly cfg;
     private readonly reassembler;
     private readonly remoteEpochHistory;
+    private readonly disconnectedRemoteEpochs;
     private readonly pendingLinkReports;
     private readonly pendingResponders;
     private readonly debugEnabled;
     constructor(cfg: FmpTransportPacketProcessorConfig);
     clear(): void;
+    recordDisconnectedEpoch(remotePubkeyHex: string, epoch: Uint8Array | undefined): void;
     discardPendingResponder(peer: AdjacentPeer): void;
     process(transport: Transport, received: ReceivedTransportPacket): void;
     private handleDirectFsp;
@@ -54,6 +56,7 @@ export declare class FmpTransportPacketProcessor {
     private isRetiredRemoteEpoch;
     private rejectRetiredMsg2Peer;
     private findXOnlyTransportPeer;
+    private lastRemoteEpoch;
     private establishedRemoteEpoch;
     private removeRestartedPeerPaths;
     private closeRestartedPeer;

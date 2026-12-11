@@ -4,7 +4,7 @@ import { DirectFspTransportReassembler, isDirectFspTransportFragment } from "../
 import { isDirectFspEstablished } from "../fsp/wire.js";
 import { compareNodeAddr, deriveNodeAddr, nodeAddrToHex } from "../nodeaddr/index.js";
 import { decodeFmpMsg2, FMP_INNER_KEEPALIVE, FMP_PHASE_ESTABLISHED, FMP_PHASE_MSG1, FMP_PHASE_MSG2, parseFmpEstablished, peekFmpPhase, } from "../fmp/wire.js";
-import { noopLogger, transportAddressKey, } from "../transport/types.js";
+import { noopLogger, putBounded, transportAddressKey, } from "../transport/types.js";
 import { peerEvent, peerNodeAddr, peerNodeKey, pruneDrainingResponderLinks, sameCompressedIdentity, } from "./PeerState.js";
 import { PendingFmpResponders } from "./PendingFmpResponders.js";
 import { RESOLVED_VOID } from "./routingHelpers.js";
@@ -17,6 +17,7 @@ export class FmpTransportPacketProcessor {
     cfg;
     reassembler = new DirectFspTransportReassembler();
     remoteEpochHistory = new Map();
+    disconnectedRemoteEpochs = new Map();
     pendingLinkReports = new WeakSet();
     pendingResponders;
     debugEnabled;
@@ -29,6 +30,13 @@ export class FmpTransportPacketProcessor {
         this.pendingResponders.clear();
         this.reassembler.clear();
         this.remoteEpochHistory.clear();
+        this.disconnectedRemoteEpochs.clear();
+    }
+    recordDisconnectedEpoch(remotePubkeyHex, epoch) {
+        const key = identityKey(remotePubkeyHex);
+        if (!key || !epoch)
+            return;
+        putBounded(this.disconnectedRemoteEpochs, key, epoch.slice(), MAX_REMOTE_EPOCH_PEERS);
     }
     discardPendingResponder(peer) {
         this.pendingResponders.discard(peer);
@@ -210,7 +218,7 @@ export class FmpTransportPacketProcessor {
     }
     reconcileSameIdentityMsg1(context, remotePubkeyHex) {
         const { peer, handshakeLink, result, peerEpochBeforeMsg1, transport, remoteAddr, key, replacedHandshake } = context;
-        const previousRemoteEpoch = peerEpochBeforeMsg1 ?? this.establishedRemoteEpoch(remotePubkeyHex, handshakeLink);
+        const previousRemoteEpoch = peerEpochBeforeMsg1 ?? this.lastRemoteEpoch(remotePubkeyHex, handshakeLink);
         const candidateEpoch = handshakeLink.remoteEpoch;
         const changedEpoch = previousRemoteEpoch !== undefined
             && candidateEpoch !== undefined
@@ -301,7 +309,7 @@ export class FmpTransportPacketProcessor {
             return;
         }
         const wasEstablished = peer.link.state === "established";
-        const previousRemoteEpoch = this.establishedRemoteEpoch(peer.pubkeyHex, peer.link);
+        const previousRemoteEpoch = this.lastRemoteEpoch(peer.pubkeyHex, peer.link);
         const restartedHandshake = peer.outgoingHandshake;
         peer.link.handleMsg2(packet);
         peer.pubkey = peer.link.remotePubkey;
@@ -612,6 +620,13 @@ export class FmpTransportPacketProcessor {
         }
         return undefined;
     }
+    lastRemoteEpoch(remotePubkeyHex, excludingLink) {
+        const live = this.establishedRemoteEpoch(remotePubkeyHex, excludingLink);
+        if (live)
+            return live;
+        const key = identityKey(remotePubkeyHex);
+        return key ? this.disconnectedRemoteEpochs.get(key)?.slice() : undefined;
+    }
     establishedRemoteEpoch(remotePubkeyHex, excludingLink) {
         const targetIdentity = identityKey(remotePubkeyHex);
         if (!targetIdentity)
@@ -630,6 +645,7 @@ export class FmpTransportPacketProcessor {
         const targetIdentity = identityKey(remotePubkeyHex);
         if (!targetIdentity)
             return;
+        this.disconnectedRemoteEpochs.delete(targetIdentity);
         let remotePubkey;
         const removedPeers = new Set();
         for (const [pathKey, candidate] of [...this.cfg.peers]) {

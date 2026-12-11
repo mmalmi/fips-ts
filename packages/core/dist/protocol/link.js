@@ -65,6 +65,8 @@ export const DisconnectReason = {
     TransportFailure: 0x03,
     ResourceExhaustion: 0x04,
     SecurityViolation: 0x05,
+    ConfigurationChange: 0x06,
+    Timeout: 0x07,
     Other: 0xff,
 };
 const DISCONNECT_REASON_BYTES = new Set([
@@ -74,6 +76,8 @@ const DISCONNECT_REASON_BYTES = new Set([
     DisconnectReason.TransportFailure,
     DisconnectReason.ResourceExhaustion,
     DisconnectReason.SecurityViolation,
+    DisconnectReason.ConfigurationChange,
+    DisconnectReason.Timeout,
     DisconnectReason.Other,
 ]);
 /** Returns a known reason byte or `Other` (0xff) for unknown bytes — matches Rust. */

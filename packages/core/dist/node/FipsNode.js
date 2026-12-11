@@ -89,6 +89,14 @@ export class FipsNode {
             connectKnownPeer: (transport, remoteAddr, remotePubkey) => this.connectKnownPeer(transport, remoteAddr, remotePubkey),
             handleLocalSession: (peer, srcNodeAddr, payload) => this.sessionManager.handleFromPeerChecked(peer, srcNodeAddr, payload),
             emitError: (error, where) => this.emit("error", { err: error, where }),
+            onPeerDisconnect: (peer, reason) => {
+                this.logger.info("FMP peer disconnected", peer.pubkeyHex, reason);
+                this.packetProcessor.recordDisconnectedEpoch(peer.pubkeyHex, peer.link.remoteEpoch);
+                if (reason === DisconnectReason.Shutdown || reason === DisconnectReason.Restart) {
+                    this.sessionManager.closePeerSessions(peer.pubkeyHex);
+                }
+                this.closeSilentPeer(peer);
+            },
             isStarted: () => this.started,
         });
         this.sessionManager = new FspSessionManager({

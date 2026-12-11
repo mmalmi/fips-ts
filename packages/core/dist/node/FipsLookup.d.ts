@@ -22,6 +22,7 @@ export interface FipsLookupConfig {
     lookupReversePaths: Map<string, LookupReversePath>;
     assertNodeAllowed?: (nodeAddr: NodeAddr) => void;
     getCoords: () => NodeAddr[];
+    treeRoot?: () => NodeAddr;
     getPeers: () => Iterable<AdjacentPeer>;
     getPeerByPubkey: (pubkeyHex: string) => AdjacentPeer | undefined;
     getPeerByNodeAddr: (nodeAddrHex: string) => AdjacentPeer | undefined;

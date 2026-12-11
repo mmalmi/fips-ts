@@ -1,11 +1,11 @@
 import { bytesEqual, fromHex, toHex } from "../codec/hex.js";
 import { decodeLinkNegotiationMessage, encodeLinkNegotiationMessage, LINK_NEGOTIATION_SERVICE_PORT, } from "../linkNegotiation.js";
 import { segmentDirectFspTransportRecord } from "../fsp/directTransport.js";
-import { decryptSessionRecord, expireDrainingEpoch } from "./FspSessionState.js";
+import { decryptSessionRecord, expireDrainingEpoch, handleFspRoutingErrorSignal, } from "./FspSessionState.js";
 import { FspSession } from "../fsp/session.js";
 import { decodeFspExtensionCapabilities, FspExtensions } from "../fsp/extensions.js";
 import { unsupportedTraversalAnswer } from "../fsp/unsupportedTraversal.js";
-import { FSP_FLAG_CP, FSP_FLAG_DIRECT_TRANSPORT, FSP_FLAG_K, FSP_INNER_HEADER_LEN, FSP_MSG_COORDS_WARMUP, FSP_MSG_DATA, FSP_MSG_ENDPOINT_DATA, FSP_MSG_RECEIVER_REPORT, FSP_MSG_TRAVERSAL_ANSWER, FSP_MSG_TRAVERSAL_OFFER, FSP_PHASE_ESTABLISHED, parseFspEstablished, peekFspPhase, } from "../fsp/wire.js";
+import { FSP_FLAG_CP, FSP_FLAG_DIRECT_TRANSPORT, FSP_FLAG_K, FSP_FLAG_U, FSP_INNER_HEADER_LEN, FSP_MSG_COORDS_WARMUP, FSP_MSG_DATA, FSP_MSG_ENDPOINT_DATA, FSP_MSG_RECEIVER_REPORT, FSP_MSG_TRAVERSAL_ANSWER, FSP_MSG_TRAVERSAL_OFFER, FSP_PHASE_ESTABLISHED, parseFspEstablished, peekFspPhase, } from "../fsp/wire.js";
 import { encodeNpub } from "../identity/nip19.js";
 import { ReceiverReports } from "../mmp/receiverReports.js";
 import { compareNodeAddr, deriveNodeAddr, nodeAddrToHex } from "../nodeaddr/index.js";
@@ -224,6 +224,20 @@ export class FspSessionManager {
         const srcNodeHex = knownSrcHex ?? nodeAddrToHex(srcNodeAddr);
         const session = this.sessions.get(srcNodeHex);
         if (phase === FSP_PHASE_ESTABLISHED) {
+            if (fspFrame.length >= 2 && (fspFrame[1] & FSP_FLAG_U) !== 0) {
+                handleFspRoutingErrorSignal(peer, fspFrame, this.sessions, this.cfg.routing, this.cfg.logger, (target, destHex) => {
+                    const destCoords = this.cfg.routing.coordinatesFor(destHex);
+                    if (!destCoords)
+                        return;
+                    void this.cfg.routing.sendFspToward(target.remoteNodeAddr, () => [
+                        target.fsp.encryptMessage(FSP_MSG_COORDS_WARMUP, EMPTY_BYTES, target.currentKBit ? FSP_FLAG_K : 0, {
+                            srcCoords: this.cfg.routing.coords, destCoords,
+                        }),
+                    ], { allowTransportResolve: false, targetPubkey: target.remotePubkey, destNodeHex: destHex })
+                        .catch((error) => this.cfg.logger.debug("CoordsWarmup reply failed", error));
+                });
+                return false;
+            }
             if (!session) {
                 // Validate the envelope, then authenticate a new handshake; never clear
                 // healthy sessions merely because a carrier or an offer disappeared.
@@ -320,18 +334,16 @@ export class FspSessionManager {
         expireDrainingEpoch(session, nowMs);
         const established = parseFspEstablished(fspFrame, false);
         const receivedKBit = (established.flags & FSP_FLAG_K) !== 0;
-        const selected = this.selectReceiveFsp(session, peer, srcNodeHex, receivedKBit, fspFrame);
-        if (!selected)
+        const opened = decryptSessionRecord(session, established);
+        if (!opened) {
+            this.queueEarlyEstablishedRecord(session, peer, fspFrame, srcNodeHex);
             return false;
-        const result = decryptSessionRecord(session, selected, established);
-        const { receiveFsp } = selected;
+        }
+        const { receiveFsp, result } = opened;
         if (directCarrier)
             peer.lastAuthenticatedAtMs = nowMs;
         if (result.bytes >= FSP_INNER_HEADER_LEN) {
-            if (selected.promotePending)
-                this.promotePendingSession(session, receiveFsp, receivedKBit, srcNodeHex, nowMs);
-            if (session.previousFsp && receiveFsp === session.fsp)
-                session.previousFsp.awaitingKeyPhase = false;
+            this.applyOpenedEpoch(session, opened, receivedKBit, srcNodeHex, nowMs);
             (session.receiverReports ??= new ReceiverReports()).recordPacket(established.counter, result.timestamp, result.bytes, nowMs, false, receiveFsp === session.fsp);
         }
         if (result.error) {
@@ -350,19 +362,21 @@ export class FspSessionManager {
         const dispatched = this.dispatchAuthenticatedRecord(session, receiveFsp, srcNodeHex, result, nowMs);
         return dispatched ? dispatched.then(() => true) : true;
     }
-    selectReceiveFsp(session, peer, srcNodeHex, receivedKBit, fspFrame) {
-        if (receivedKBit === session.currentKBit)
-            return { receiveFsp: session.fsp, promotePending: false };
-        if (session.pendingResponderFsp?.state === "established") {
-            return { receiveFsp: session.pendingResponderFsp, promotePending: true };
+    applyOpenedEpoch(session, opened, receivedKBit, srcNodeHex, nowMs) {
+        if (opened.promotePending)
+            this.promotePendingSession(session, opened.receiveFsp, receivedKBit, srcNodeHex, nowMs);
+        else if (opened.adoptedKBit)
+            this.adoptPeerKBit(session, receivedKBit, srcNodeHex);
+        if (session.previousFsp && opened.receiveFsp === session.fsp)
+            session.previousFsp.awaitingKeyPhase = false;
+    }
+    adoptPeerKBit(session, receivedKBit, srcNodeHex) {
+        if (session.previousFsp?.awaitingKeyPhase) {
+            session.previousFsp.fsp.close();
+            session.previousFsp = undefined;
         }
-        if (session.pendingResponderFsp?.state === "handshaking") {
-            this.queueEarlyEstablishedRecord(session, peer, fspFrame, srcNodeHex);
-            return undefined;
-        }
-        if (session.previousFsp?.kBit === receivedKBit)
-            return { receiveFsp: session.previousFsp.fsp, promotePending: false };
-        throw new Error(`FSP Established epoch mismatch: receivedK=${Number(receivedKBit)} currentK=${Number(session.currentKBit)}`);
+        session.currentKBit = receivedKBit;
+        this.cfg.logger.debug("adopted authenticated FSP K-bit", srcNodeHex, receivedKBit);
     }
     dispatchAuthenticatedRecord(session, receiveFsp, srcNodeHex, result, nowMs) {
         if (result.msgType === FSP_MSG_TRAVERSAL_OFFER && result.payload && receiveFsp.remotePubkey) {
