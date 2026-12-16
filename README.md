@@ -4,9 +4,16 @@ Browser TypeScript implementation of FIPS — node identity, FMP / FSP,
 WebSocket, WebRTC, and virtual-Ethernet transports, endpoint bytes,
 service-port datagrams, and browser endpoint helpers.
 
-This package aims for byte-for-byte wire compatibility with the FIPS protocol;
-see [`docs/rust-compat.md`](docs/rust-compat.md) for wire details and
-[`interop/`](interop/) for optional Rust interoperability tests.
+This package is tested for byte-for-byte wire compatibility with the FIPS
+protocol (current Noise IK/XK wire format), verified live against both the
+[Nostr VPN Rust FIPS](https://github.com/mmalmi/fips) fork and the unmodified
+[original FIPS (`jmcorgan/fips`)](https://github.com/jmcorgan/fips) daemon
+(`master`, covering multipath peering, direct and transit-routed FSP datagrams,
+and upstream-initiated FSP rekey). See [`docs/rust-compat.md`](docs/rust-compat.md)
+for wire details, [`interop/README.md`](interop/README.md) for running the
+interop suites, and
+[`packages/core/test/interop/upstream-daemon-interop.test.ts`](packages/core/test/interop/upstream-daemon-interop.test.ts)
+for the upstream daemon compatibility tests.
 
 ## Layout
 
