@@ -1,6 +1,7 @@
 # Rust FIPS compatibility
 
-Reference: `mmalmi/fips` (Rust), `~/src/fips`.
+Wire-format compatibility notes for the FIPS protocol, cross-checked against
+Rust FIPS implementations (source paths below follow the `crates/fips-*` layout).
 
 ## Wire format
 
@@ -37,7 +38,8 @@ Source: `crates/fips-core/src/node/session_wire.rs`.
 established FSP records carried directly on an authenticated adjacent
 transport. Both endpoints must advertise the bit before TypeScript emits the
 established-record direct flag `0x08`; otherwise it retains FSP inside FMP.
-This preserves interoperability with original FIPS 0.4.1.
+This preserves interoperability with FIPS peers that do not advertise direct FSP
+support (such as FIPS 0.4.1).
 
 ### Service-port DataPacket (FSP msg_type 0x10)
 Inside the FSP AEAD body:
@@ -75,7 +77,7 @@ are at `fixtures/rust-vectors/ethernet-frames.json`.
 - DH: secp256k1 ECDH followed by `SHA-256(x-coordinate)`. Both sides hash
   only the x-coord so initiator and responder agree even when the initiator
   only knows the x-only pubkey (from an npub). See
-  `~/src/fips/crates/fips-core/src/noise/handshake.rs::ecdh`.
+  `crates/fips-core/src/noise/handshake.rs::ecdh`.
 - AEAD: ChaCha20-Poly1305 (ring in Rust, `@noble/ciphers` in TS)
 - Hash: SHA-256
 - Patterns (implemented in `packages/core/src/noise/`):
@@ -86,7 +88,7 @@ are at `fixtures/rust-vectors/ethernet-frames.json`.
   index AEAD nonces by the explicit u64 counter carried in the frame header
 - Replay window: 2048 packets (WireGuard style)
 
-### Deviations from the Noise spec that we match for Rust interop
+### Deviations from the Noise spec in the FIPS protocol
 
 - **Pre-message MixHash normalizes responder static to 0x02 parity** so
   initiator-with-x-only and responder-with-real-key produce identical hash
