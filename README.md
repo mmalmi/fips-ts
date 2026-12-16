@@ -4,13 +4,9 @@ Browser TypeScript implementation of FIPS — node identity, FMP / FSP,
 WebSocket, WebRTC, and virtual-Ethernet transports, endpoint bytes,
 service-port datagrams, and browser endpoint helpers.
 
-The live Rust interoperability target is the
-[Nostr VPN FIPS implementation](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/fips),
-which descends from the
-[original FIPS implementation](https://github.com/jmcorgan/fips). This package
-targets byte-for-byte wire compatibility and drives the Rust Noise responder
-over stdio from TypeScript; see [`interop/`](interop/) and
-[`docs/rust-compat.md`](docs/rust-compat.md).
+This package aims for byte-for-byte wire compatibility with the FIPS protocol;
+see [`docs/rust-compat.md`](docs/rust-compat.md) for wire details and
+[`interop/`](interop/) for optional Rust interoperability tests.
 
 ## Layout
 
@@ -43,7 +39,7 @@ pnpm test:unit         # unified vitest unit suite (all 5 packages)
 pnpm test:e2e          # parallel chromium playwright tests
 pnpm release:check     # typecheck + unit + deterministic build + e2e + archive verification
 
-# Optional: live Rust ↔ TS interop (needs the Nostr VPN FIPS checkout at ~/src/fips)
+# Optional: live Rust ↔ TS interop (needs a local Rust FIPS checkout; see interop/README.md)
 cargo build --release --manifest-path interop/rust-bridge/Cargo.toml
 pnpm test:interop      # opt-in Rust bridge interop tests
 pnpm test:e2e:rust     # opt-in Chromium ↔ Rust WebRTC interop test
