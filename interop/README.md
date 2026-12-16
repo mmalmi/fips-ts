@@ -43,6 +43,23 @@ FIPS_RS_FIXTURE_BIN=../fips/target/debug/fips-webrtc-echo-fixture pnpm test:e2e
 Point `FIPS_RS_FIXTURE_BIN` at the resulting executable when using a custom
 `CARGO_TARGET_DIR`. Without it, the test retains its `cargo run` convenience path.
 
+## Upstream `jmcorgan/fips` daemon interop
+
+`packages/core/test/interop/upstream-daemon-interop.test.ts` runs live UDP and
+FSP interoperability tests against an unmodified upstream `jmcorgan/fips`
+daemon (`FIPS_UPSTREAM_BIN`). On Linux, also pass `FIPS_UPSTREAM_ECHO`
+(`examples/native-echo`) and `FIPS_UPSTREAM_CLIENT` (`upstream-native-client`)
+to exercise direct and transit-routed FSP sessions and upstream-initiated FSP
+rekeys:
+
+```sh
+FIPS_RUN_INTEROP=1 FIPS_UPSTREAM_BIN=/path/to/upstream/fips \
+  pnpm exec vitest run packages/core/test/interop/upstream-daemon-interop.test.ts
+```
+
+Set `FIPS_RUN_UPSTREAM_INTEROP=1` to fail instead of skipping when any of the
+upstream binary paths are omitted.
+
 ## What this proves
 
 A handshake-and-transport round-trip end-to-end through the Rust
