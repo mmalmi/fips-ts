@@ -47,13 +47,51 @@ Point `FIPS_RS_FIXTURE_BIN` at the resulting executable when using a custom
 
 `packages/core/test/interop/upstream-daemon-interop.test.ts` runs live UDP and
 FSP interoperability tests against an unmodified upstream `jmcorgan/fips`
-daemon (`FIPS_UPSTREAM_BIN`). On Linux, also pass `FIPS_UPSTREAM_ECHO`
-(`examples/native-echo`) and `FIPS_UPSTREAM_CLIENT` (`upstream-native-client`)
-to exercise direct and transit-routed FSP sessions and upstream-initiated FSP
-rekeys:
+daemon (`FIPS_UPSTREAM_BIN`).
+
+The full 5-test suite uses three binaries built from an unmodified
+`jmcorgan/fips` checkout:
+
+- `FIPS_UPSTREAM_BIN`: the upstream `fips` daemon (`target/debug/fips`)
+- `FIPS_UPSTREAM_ECHO`: upstream's `crates/fips/examples/native-echo.rs`
+  example (`target/debug/examples/native-echo`; upstream gates its `main` to
+  Linux and FreeBSD)
+- `FIPS_UPSTREAM_CLIENT`: `interop/upstream-native-client.rs` from this repo,
+  compiled against the unmodified upstream `fips` library
+  (`fips::native::client::FipsStream`)
+
+Build all three against a local `jmcorgan/fips` checkout with:
 
 ```sh
-FIPS_RUN_INTEROP=1 FIPS_UPSTREAM_BIN=/path/to/upstream/fips \
+./interop/build-upstream-helpers.sh /path/to/jmcorgan-fips
+```
+
+Or build them manually:
+
+```sh
+# Inside an unmodified jmcorgan/fips checkout (run both commands from the
+# checkout root so any rust-toolchain.toml selects the same rustc for both):
+cargo build --locked --bin fips --example native-echo
+
+rustc --edition=2024 /path/to/fips-ts/interop/upstream-native-client.rs \
+  --extern fips=target/debug/deps/libfips-<hash>.rlib \
+  -L dependency=target/debug/deps \
+  -o target/debug/upstream-native-client
+```
+
+Then run the suite from `fips-ts`:
+
+```sh
+# Transit test only:
+FIPS_RUN_INTEROP=1 FIPS_UPSTREAM_BIN=/path/to/jmcorgan-fips/target/debug/fips \
+  pnpm exec vitest run packages/core/test/interop/upstream-daemon-interop.test.ts
+
+# Full 5-test suite (Linux / FreeBSD; on macOS omit FIPS_UPSTREAM_ECHO and
+# FIPS_RUN_UPSTREAM_INTEROP to run transit + upstream-initiated FSP/rekey tests):
+FIPS_RUN_INTEROP=1 FIPS_RUN_UPSTREAM_INTEROP=1 \
+  FIPS_UPSTREAM_BIN=/path/to/jmcorgan-fips/target/debug/fips \
+  FIPS_UPSTREAM_ECHO=/path/to/jmcorgan-fips/target/debug/examples/native-echo \
+  FIPS_UPSTREAM_CLIENT=/path/to/jmcorgan-fips/target/debug/upstream-native-client \
   pnpm exec vitest run packages/core/test/interop/upstream-daemon-interop.test.ts
 ```
 

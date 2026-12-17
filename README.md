@@ -31,6 +31,8 @@ apps/demo                  Vanilla-TS Vite demo
 tests/e2e                  Playwright acceptance tests
 interop/rust-bridge        Cargo binary depending on ~/src/fips for live
                            Rust ↔ TS handshake interop
+interop/upstream-native-client.rs  Native API client compiled against unmodified
+                           jmcorgan/fips for live upstream FSP interop tests
 fixtures/rust-vectors      Deterministic codec vectors
 docs/                      Architecture, rust-compat, signal protocol
 ```
