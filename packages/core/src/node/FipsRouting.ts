@@ -169,7 +169,7 @@ export class FipsRouting {
   }
 
   noteSourceReport(destination: string, report: Uint8Array, nowMs: number, sessionMs: number): void {
-    if (this.cfg.adaptiveMultipath !== false) this.adaptive.get(destination)?.report(report, nowMs, sessionMs);
+    this.adaptive.get(destination)?.report(report, nowMs, sessionMs);
     this.sourcePaths.get(destination)?.receiverReport(report, nowMs);
   }
 
@@ -187,7 +187,7 @@ export class FipsRouting {
 
   hasSourcePaths(destination: string): boolean {
     if (this.sourcePaths.has(destination)) return true;
-    if (this.cfg.routingMode !== "reply_learned" || this.cfg.defaultRoute) return false;
+    if (!this.cfg.adaptiveMultipath || this.cfg.routingMode !== "reply_learned" || this.cfg.defaultRoute) return false;
     if (this.learnedRoutes.hasAlternatives(destination)
       && !this.usableCarrier(destination, destination, undefined, 0, 0)) return true;
     this.adaptive.delete(destination);
@@ -434,25 +434,25 @@ export class FipsRouting {
     fspFrame: OutboundSessionDatagram["payload"],
     options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array; destNodeHex?: string; applicationBytes?: number },
   ): Promise<void> {
-    if (options?.applicationBytes !== undefined && options.destNodeHex) {
-      const paths = this.sourcePaths.get(options.destNodeHex);
-      if (paths) return this.sendBound(paths, remoteNodeAddr, options.destNodeHex, fspFrame, options.applicationBytes);
-      const peer = this.learnedApplicationHop(options.destNodeHex, options.applicationBytes + ROUTED_FRAME_OVERHEAD);
-      if (peer) return this.sendSessionDatagramSlow({
-        ttl: 64, pathMtu: 0xffff, srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
-      }, options.destNodeHex, peer, undefined, performance.now(), options);
+    const dest = options?.destNodeHex;
+    const bytes = options?.applicationBytes;
+    const paths = dest && bytes !== undefined && this.sourcePaths.get(dest);
+    if (paths) return this.sendBound(paths, remoteNodeAddr, dest, fspFrame, bytes);
+    const datagram = {
+      ttl: 64, pathMtu: 0xffff, srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
+    };
+    if (dest && bytes !== undefined && this.cfg.adaptiveMultipath) {
+      const peer = this.learnedApplicationHop(dest, bytes + ROUTED_FRAME_OVERHEAD);
+      if (peer) return this.sendSessionDatagramSlow(datagram, dest, peer, undefined, performance.now(), options);
     }
-    return this.sendSessionDatagram({
-      ttl: 64, pathMtu: 0xffff,
-      srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
-    }, undefined, options);
+    return this.sendSessionDatagram(datagram, undefined, options);
   }
 
   // Keep the established primary stable even as reverse traffic changes
   // route scores. Only locally originated application packets enter here.
   private learnedApplicationHop(dest: string, wireBytes: number): AdjacentPeer | undefined {
     const now = performance.now();
-    let state = this.adaptive.get(dest);
+    const state = this.adaptive.get(dest);
     let primary: AdjacentPeer | undefined, alternate: AdjacentPeer | undefined;
     for (const route of this.learnedRoutes.candidates(dest) ?? []) {
       if (route.expiresAtMs <= now || route.failures || !route.successes) continue;
@@ -461,10 +461,21 @@ export class FipsRouting {
       if (state?.primary === route.nextHop) {
         if (primary && !alternate) alternate = primary;
         primary = peer;
-      } else if (state?.alternate === route.nextHop) alternate = peer;
-      else if (!primary) primary = peer;
-      else alternate ??= peer;
+      } else if (state?.alternate === route.nextHop) {
+        alternate = peer;
+      } else if (!primary) {
+        primary = peer;
+      } else {
+        alternate ??= peer;
+      }
     }
+    return this.selectAdaptiveHop(dest, wireBytes, now, state, primary, alternate);
+  }
+
+  private selectAdaptiveHop(
+    dest: string, wireBytes: number, now: number, state: AdaptivePaths | undefined,
+    primary: AdjacentPeer | undefined, alternate: AdjacentPeer | undefined,
+  ): AdjacentPeer | undefined {
     if (!primary || !alternate) {
       this.adaptive.delete(dest);
       return primary ?? alternate;
@@ -476,7 +487,7 @@ export class FipsRouting {
       this.adaptive.set(dest, state);
     }
     if (wireBytes > this.pathMtuFor(dest, primary, now)) return alternate;
-    if (this.cfg.adaptiveMultipath === false || wireBytes > this.pathMtuFor(dest, alternate, now)) return primary;
+    if (wireBytes > this.pathMtuFor(dest, alternate, now)) return primary;
     return state.select(now, wireBytes) === a ? primary : alternate;
   }
 
@@ -804,13 +815,15 @@ export class FipsRouting {
     let rejected = false;
     const canSend = (nodeHex: string): boolean => {
       const peer = this.usableCarrier(nodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
-      if (!peer) { rejected = true; return false; }
+      if (!peer || peer.clientOnly) { rejected = true; return false; }
       cachedHop = nodeHex;
       cachedPeer = peer;
       return true;
     };
     if (this.cfg.routingMode === "reply_learned") {
-      const learnedNodeHex = this.learnedRoutes.selectNextHop(destNodeHex, nowMs, canSend, advance);
+      const learnedNodeHex = excludedPeer
+        ? this.learnedRoutes.selectNextHop(destNodeHex, nowMs, canSend, advance)
+        : this.learnedRoutes.selectPrimaryHop(destNodeHex, nowMs, canSend, advance);
       if (learnedNodeHex) {
         return learnedNodeHex === cachedHop ? cachedPeer : this.usableCarrier(learnedNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
       }

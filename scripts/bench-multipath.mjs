@@ -27,6 +27,9 @@ for (const n of [1, 2, 4]) {
     const table = new Table();
     for (const hop of hops) for (let i = 0; i < +hop; i++) table.learn("dest", hop, i, 60, 4);
     bench(label + " " + n, () => table.selectNextHop("dest", 100, always));
+    if (Table === LearnedRouteTable) {
+      bench("primary " + n, () => table.selectPrimaryHop("dest", 100, always));
+    }
   }
   if (n > 1) {
     const schedule = new SourcePaths(hops.map(nextHop => ({

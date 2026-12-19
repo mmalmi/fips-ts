@@ -29,6 +29,31 @@ describe("Rust-compatible reply-learned route table", () => {
     expect(table.has("dest", 301_201)).toBe(false);
   });
 
+  it("keeps a primary through candidate churn and previews, then replaces it on expiry", () => {
+    const table = new LearnedRouteTable();
+    const pick = (now: number) => table.selectPrimaryHop("dest", now, () => true);
+    table.learn("dest", "a", 0, 1, 4);
+    expect(pick(1)).toBe("a");
+    for (const hop of ["b", "c", "d", "e"]) table.learn("dest", hop, 2, 30, 4);
+    expect(table.candidates("dest")).toHaveLength(4);
+    expect(table.selectPrimaryHop("dest", 3, hop => hop === "b", false)).toBe("b");
+    expect(pick(4)).toBe("a");
+    expect(pick(1_000)).toBe("b");
+    expect(pick(1_001)).toBe("b");
+  });
+
+  it("requires a fresh observation before promoting a failed hop or an MTU hint", () => {
+    const table = new LearnedRouteTable();
+    const pick = () => table.selectPrimaryHop("dest", 10, () => true);
+    table.learn("dest", "a", 0, 30, 4);
+    table.recordFailure("dest", "a");
+    expect(pick()).toBeUndefined();
+    table.clampPathMtu("dest", "b", 1280, 2, 30, 4);
+    expect(pick()).toBeUndefined();
+    table.learn("dest", "b", 5, 30, 4);
+    expect(pick()).toBe("b");
+  });
+
   it("keeps at most four candidates and skips unsendable next hops", () => {
     const table = new LearnedRouteTable();
     for (let index = 0; index < 6; index += 1) {

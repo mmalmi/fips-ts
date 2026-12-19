@@ -91,6 +91,7 @@ export declare class FipsRouting {
         applicationBytes?: number;
     }): Promise<void>;
     private learnedApplicationHop;
+    private selectAdaptiveHop;
     private sendBound;
     sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void>;
     private sendSessionDatagramVia;

@@ -11,6 +11,7 @@ interface LearnedRoute {
   successes: number;
   failures: number;
   score: number;
+  primary: boolean;
   currentWeight: number;
   weight: number;
   pathMtu?: number;
@@ -43,6 +44,7 @@ export class LearnedRouteTable {
     const routes = this.routes.get(destination) ?? [];
     const existing = routes.find((route) => route.nextHop === nextHop);
     if (existing) {
+      if (existing.expiresAtMs <= nowMs) existing.primary = false;
       existing.successes += 1;
       existing.failures = 0;
       existing.lastSeenMs = nowMs;
@@ -61,13 +63,14 @@ export class LearnedRouteTable {
         successes: 1,
         failures: 0,
         score: 1,
+        primary: false,
         currentWeight: 0,
         weight: 1,
         pathMtu,
         pathMtuExpiresAtMs: pathMtu === undefined ? undefined : expiresAtMs,
       });
     }
-    this.sortAndTruncate(routes, maxRoutesPerDestination);
+    this.sortAndTruncate(routes, maxRoutesPerDestination, nowMs);
     this.routes.delete(destination);
     if (this.routes.size >= MAX_LEARNED_DESTINATIONS) {
       this.pruneExpired(nowMs);
@@ -99,6 +102,7 @@ export class LearnedRouteTable {
   recordFailure(destination: string, nextHop: string): void {
     const route = this.routes.get(destination)?.find((candidate) => candidate.nextHop === nextHop);
     if (!route) return;
+    route.primary = false;
     route.failures += 1;
     route.score = Math.max(route.score * 0.5, MIN_ROUTE_SCORE);
     route.weight = routeWeight(route);
@@ -127,23 +131,52 @@ export class LearnedRouteTable {
     if (hint) hint.successes = 0;
   }
 
+  private liveRoutes(destination: string, nowMs: number): LearnedRoute[] | undefined {
+    const routes = this.routes.get(destination);
+    if (!routes) return undefined;
+    if (routes.length > 1) this.retainLive(routes, nowMs);
+    if (routes.length > 1 || (routes.length && routes[0].expiresAtMs > nowMs)) return routes;
+    this.routes.delete(destination);
+    return undefined;
+  }
+
+  // Local traffic stays on a usable primary even as reverse traffic changes scores.
+  selectPrimaryHop(
+    destination: string,
+    nowMs: number,
+    canSend: (nextHop: string) => boolean,
+    advance = true,
+  ): string | undefined {
+    const routes = this.liveRoutes(destination, nowMs);
+    if (!routes) return undefined;
+    if (routes.length === 1) {
+      const only = routes[0];
+      if (only.failures || !only.successes || !canSend(only.nextHop)) return undefined;
+      if (advance) only.primary = true;
+      return only.nextHop;
+    }
+    const current = routes.find(route => route.primary);
+    if (current && canSend(current.nextHop)) return current.nextHop;
+    const backup = routes.find(route =>
+      route !== current && route.successes && !route.failures && canSend(route.nextHop),
+    );
+    if (advance) {
+      if (current) current.primary = false;
+      if (backup) backup.primary = true;
+    }
+    return backup?.nextHop;
+  }
+
+  // Transit retains the weighted selection used by the Rust router.
   selectNextHop(
     destination: string,
     nowMs: number,
     canSend: (nextHop: string) => boolean,
     advance = true,
   ): string | undefined {
-    const routes = this.routes.get(destination);
+    const routes = this.liveRoutes(destination, nowMs);
     if (!routes) return undefined;
-    if (routes.length > 1) this.retainLive(routes, nowMs);
-    if (routes.length <= 1) {
-      const only = routes[0];
-      if (!only || only.expiresAtMs <= nowMs) {
-        this.routes.delete(destination);
-        return undefined;
-      }
-      return canSend(only.nextHop) ? only.nextHop : undefined;
-    }
+    if (routes.length === 1) return canSend(routes[0].nextHop) ? routes[0].nextHop : undefined;
 
     let totalWeight = 0;
     let selected: LearnedRoute | undefined;
@@ -174,12 +207,7 @@ export class LearnedRouteTable {
   }
 
   has(destination: string, nowMs = performance.now()): boolean {
-    const routes = this.routes.get(destination);
-    if (!routes) return false;
-    this.retainLive(routes, nowMs);
-    if (routes.length > 0) return true;
-    this.routes.delete(destination);
-    return false;
+    return this.liveRoutes(destination, nowMs) !== undefined;
   }
 
   clear(): void {
@@ -206,9 +234,13 @@ export class LearnedRouteTable {
     if (routes.length !== write) routes.length = write;
   }
 
-  private sortAndTruncate(routes: LearnedRoute[], maximum: number): void {
+  private sortAndTruncate(routes: LearnedRoute[], maximum: number, nowMs: number): void {
     if (routes.length > 1) routes.sort(compareRoutes);
-    if (routes.length > maximum) routes.length = maximum;
+    if (routes.length <= maximum) return;
+    // Keep the live primary within the same bounded candidate set.
+    const primary = routes.find(route => route.primary && route.expiresAtMs > nowMs);
+    routes.length = maximum;
+    if (primary && !routes.includes(primary)) routes[maximum - 1] = primary;
   }
 }
 

@@ -38,7 +38,7 @@ export interface FipsNodeConfig {
   blockedPeerPubkeys?: readonly string[];
   /** Matches Rust fips-core's `node.routing.mode`. Defaults to `tree`. */
   routingMode?: "tree" | "reply_learned";
-  /** Trial a second learned relay for sustained bulk transfers. Defaults to true. */
+  /** Opt in to trials of a second learned relay for sustained bulk transfers. */
   adaptiveMultipath?: boolean;
   /** Explicit next-hop peer pubkey for destinations without a direct link. */
   defaultRoute?: string;

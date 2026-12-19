@@ -165,10 +165,19 @@ contribution multipliers, one-way transfers, identity churn and volunteered capa
 
 ## Multipath application traffic
 
-### Automatic selection
+### Single-path delivery and failover
 
-With `reply_learned` routing, an unbound session can use a second observed
-relay by default. This uses authenticated receiver reports and existing
+With `reply_learned` routing, the sender normally keeps one first hop for
+an established session. A change in another relay's score alone won't move
+traffic. If the current hop disconnects or routing marks it failed, the
+sender can use a live backup without waiting for a capacity trial. A silent
+failure still needs to be detected. Forwarders choose their own next hops,
+so packets can still arrive out of order.
+
+### Opt-in adaptive multipath
+
+Set `adaptiveMultipath: true` on the node to let unbound sessions
+try a second learned relay. This uses authenticated receiver reports and existing
 adjacencies. It opens no new connections, sends no probe traffic and leaves
 direct delivery, explicit bindings, transit and sharing allowances alone.
 Up to 64 destinations can track a trial. Small packets stay on the primary.
@@ -186,8 +195,8 @@ both an improving rate and a shorter round trip to continue. No receipt is
 attributed to a specific relay. Multipath cannot guarantee an improvement,
 particularly when the routes share a bottleneck.
 
-Set `adaptiveMultipath: false` on the node to disable trials. A configured
-default route retains its original routing behavior.
+Explicit bindings work independently of this setting. Setting `defaultRoute`
+disables adaptive trials.
 
 ### Explicit bindings
 

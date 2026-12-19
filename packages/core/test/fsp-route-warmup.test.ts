@@ -78,7 +78,9 @@ it.each([true, false])("service data uses bounded warmup and permits reverse del
   if (explicit) {
     node.setSourcePaths(dst, paths);
     expect(() => node.setSourcePaths(dst, [paths[0], paths[0]])).toThrow();
-  } else internal.routing.learnReverseRoute(destination, peer2);
+  } else {
+    internal.routing.learnReverseRoute(destination, peer2);
+  }
   const sends = [0, 0];
   for (const [i, peer] of [peer1, peer2].entries()) {
     peer.transport.send = async (_addr, payload) => { sends[i]++; packets.push(payload); };
@@ -111,7 +113,7 @@ it.each([true, false])("service data uses bounded warmup and permits reverse del
   expect(sends).toEqual([26, 26]);
 });
 
-it.each([undefined, false])("learned routes use authenticated delivery feedback (adaptive=%s)", async enabled => {
+it.each([undefined, false, true])("learned routes use authenticated delivery feedback (adaptive=%s)", async enabled => {
   let now = 100;
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   try {
@@ -146,8 +148,9 @@ it.each([undefined, false])("learned routes use authenticated delivery feedback 
     expect(primary + other).toBe(300);
     expect(Math.min(primary, other)).toBe(0);
     for (let i = 0; i < 16; i++) await send(900);
-    expect(Math.min(primary, other)).toBe(enabled === false ? 0 : 2);
-    if (enabled !== false) {
+    expect(Math.min(primary, other)).toBe(enabled ? 2 : 0);
+    expect(internal.routing.adaptive.size).toBe(enabled ? 1 : 0);
+    if (enabled) {
       const wasOther = other;
       for (let i = 0; i < 16; i++) await send(20);
       expect(other - wasOther).toBe(primary > other ? 0 : 16);
@@ -158,4 +161,34 @@ it.each([undefined, false])("learned routes use authenticated delivery feedback 
       expect(Math.min(primary, other)).toBe(before);
     }
   } finally { clock.mockRestore(); }
+});
+
+it("keeps a learned primary across score changes and immediately promotes a live backup", async () => {
+  const { node, internal, destination, peer1, peer2, responder, dst } = await setup();
+  const delivered: number[] = [];
+  for (const [index, peer] of [peer1, peer2].entries()) {
+    peer.transport.send = async (_addr, packet) => {
+      const result = responder.decryptIncoming(decodeSessionDatagramPayload(packet).payload);
+      if (result.data || result.endpointData) delivered.push(index);
+    };
+  }
+  const send = async () => {
+    await node.sendEndpointData({ dst, payload: new Uint8Array(900) });
+    await node.sendDatagram({ dst, dstPort: 42, payload: new Uint8Array(900) });
+  };
+  await send();
+  for (let i = 0; i < 10; i++) internal.routing.learnReverseRoute(destination, peer2);
+  await send();
+  expect(delivered.splice(0)).toEqual([0, 0, 0, 0]);
+  peer1.link.state = "closed";
+  await send();
+  expect(delivered.splice(0)).toEqual([1, 1]);
+  peer1.link.state = "established";
+  for (let i = 0; i < 20; i++) internal.routing.learnReverseRoute(destination, peer1);
+  await send();
+  expect(delivered.splice(0)).toEqual([1, 1]);
+  internal.routing.handlePathBroken(destination, peer2, false);
+  await send();
+  expect(delivered).toEqual([0, 0]);
+  expect(internal.routing.adaptive.size).toBe(0);
 });
