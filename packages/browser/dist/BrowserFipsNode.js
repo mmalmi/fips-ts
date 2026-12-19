@@ -7,6 +7,7 @@ export async function createBrowserFipsNode(cfg) {
         identity,
         transports: cfg.transports,
         forwarding: cfg.forwarding ?? false,
+        sharing: cfg.sharing,
         strictClient: cfg.strictClient,
         blockedPeerPubkeys: cfg.blockedPeerPubkeys,
         routingMode: cfg.routingMode,

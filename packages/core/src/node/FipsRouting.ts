@@ -1,3 +1,4 @@
+import type { PeerSharing } from "./PeerSharing.js";
 import { writeU16le } from "../codec/binary.js";
 import { bytesEqual } from "../codec/hex.js";
 import type { FipsIdentity } from "../identity/index.js";
@@ -52,6 +53,7 @@ interface FipsRoutingConfig {
   identity: FipsIdentity;
   forwarding: boolean;
   strictClient?: boolean;
+  sharing?: PeerSharing;
   assertNodeAllowed?: (nodeAddr: NodeAddr) => void;
   routingMode: "tree" | "reply_learned";
   defaultRoute?: string;
@@ -267,6 +269,8 @@ export class FipsRouting {
       this.cfg.logger.warn("dropping SessionDatagram; ttl exhausted");
       return RESOLVED_VOID;
     }
+    // A transit source is only a claim. Charge the authenticated ingress neighbor.
+    if (this.cfg.forwarding && this.cfg.sharing && this.cfg.sharing.reserve(peer.pubkeyHex, fsp.length).delayMs) return RESOLVED_VOID;
     if (phase === 1 || phase === 2 || hasCoordsFlag) this.cacheSessionCoordinates(datagram, false, false);
     if (!this.cfg.forwarding) {
       this.cfg.logger.warn("dropping SessionDatagram; forwarding=false");

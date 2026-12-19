@@ -1,7 +1,8 @@
-import { FipsNode, type FipsServiceHandler, type Logger, type ServiceRegistration, type Transport } from "@fips/core";
+import { FipsNode, type FipsServiceHandler, type Logger, type PeerSharing, type ServiceRegistration, type Transport } from "@fips/core";
 export interface CreateBrowserFipsNodeConfig {
     identityStoreName?: string;
     forwarding?: boolean;
+    sharing?: PeerSharing;
     strictClient?: boolean;
     blockedPeerPubkeys?: readonly string[];
     routingMode?: "tree" | "reply_learned";

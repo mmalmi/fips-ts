@@ -2,6 +2,7 @@ import {
   FipsNode,
   type FipsServiceHandler,
   type Logger,
+  type PeerSharing,
   type ServiceRegistration,
   type Transport,
 } from "@fips/core";
@@ -11,6 +12,7 @@ import { IndexedDbIdentityStore } from "./IndexedDbIdentityStore.js";
 export interface CreateBrowserFipsNodeConfig {
   identityStoreName?: string;
   forwarding?: boolean;
+  sharing?: PeerSharing;
   strictClient?: boolean;
   blockedPeerPubkeys?: readonly string[];
   routingMode?: "tree" | "reply_learned";
@@ -29,6 +31,7 @@ export async function createBrowserFipsNode(
     identity,
     transports: cfg.transports,
     forwarding: cfg.forwarding ?? false,
+    sharing: cfg.sharing,
     strictClient: cfg.strictClient,
     blockedPeerPubkeys: cfg.blockedPeerPubkeys,
     routingMode: cfg.routingMode,

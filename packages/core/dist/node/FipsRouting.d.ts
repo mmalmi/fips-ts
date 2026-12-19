@@ -1,3 +1,4 @@
+import type { PeerSharing } from "./PeerSharing.js";
 import type { FipsIdentity } from "../identity/index.js";
 import { type NodeAddr } from "../nodeaddr/index.js";
 import { type SessionDatagram } from "../protocol/link.js";
@@ -10,6 +11,7 @@ interface FipsRoutingConfig {
     identity: FipsIdentity;
     forwarding: boolean;
     strictClient?: boolean;
+    sharing?: PeerSharing;
     assertNodeAllowed?: (nodeAddr: NodeAddr) => void;
     routingMode: "tree" | "reply_learned";
     defaultRoute?: string;

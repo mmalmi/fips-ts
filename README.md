@@ -129,3 +129,36 @@ See [`docs/architecture.md`](docs/architecture.md), [`docs/rust-compat.md`](docs
 ## License
 
 MIT.
+
+## Sharing forwarding capacity
+
+Pass one `PeerSharing` instance to a forwarding node and its application upload
+handler. Bare nodes retain their previous behavior when no budget is supplied.
+For an interactive browser, the host can pause donations using local signals.
+
+```ts
+const sharing = new PeerSharing({ paused: () => metered || underLoad });
+const node = new FipsNode({ identity, transports, forwarding: true, sharing });
+sharing.recordContribution(peerId, verifiedUsefulBytes);
+sharing.setCredit(peerId, remainingAuthorizedBytes);
+```
+
+Only record verified, requested work. Transit uses the authenticated ingress
+identity. A claimed packet source cannot earn or spend someone else's balance.
+Credit replaces a local byte allowance. It neither purchases service nor enables
+wallet spending. Balances are volatile, expire after 24 hours of inactivity and
+are bounded at 64 MiB each. Saved work can be spent during a later transfer.
+
+Defaults give every peer 8 KiB/s of free capacity (16 KiB burst), shared across
+all peers at 32 KiB/s (64 KiB burst) and 100 MiB per rolling day, conservatively
+rounded to whole hours. Set `freePeerRate`, `freeTotalRate`, their corresponding
+burst sizes and `freeDailyBytes` higher to donate more without requiring repayment.
+The shared ceiling of 16 MiB/s and 16,384 admissions/s applies in 250 ms windows
+to all peers. Each admission is a forwarded session payload or application chunk,
+excluding protocol overhead. This limits accepted work, not incoming link processing.
+Local delivery stays independent. Transit drops over-budget packets immediately.
+Upload callers can pace chunks with `chunkLimit` and `reserve`, refunding the
+unwritten suffix once. There are no background timers or unbounded waiting queues.
+
+Run `pnpm build:packages && node scripts/simulate-sharing.mjs` to compare synthetic
+contribution multipliers, one-way transfers, identity churn and volunteered capacity.

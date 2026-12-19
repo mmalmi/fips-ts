@@ -3,6 +3,7 @@ export { COMPRESSED_PUBKEY_LENGTH, NODE_ADDR_LENGTH, X_ONLY_PUBKEY_LENGTH, compa
 export { compressedPubkeyFromXOnly, ecdh, exportIdentity, generateIdentity, identityFromSecretKey, importIdentity, peerIdFromPubkey, signSchnorr, verifySchnorr, type FipsIdentity, type SerializedIdentity, } from "./identity/index.js";
 export { encodeNpub, decodeNpub, encodeNsec, decodeNsec, npubFromHex, npubToHex, NpubError, } from "./identity/nip19.js";
 export { authChallengeDigest, generateAuthChallenge, signChallenge, verifyChallenge, type AuthResponse, } from "./identity/auth.js";
+export { PeerSharing, type SharingOptions, type SharingReservation } from "./node/PeerSharing.js";
 export { PeerIdentity } from "./identity/peer.js";
 export { RECENT_PEERS_MAX_ENDPOINTS, RECENT_PEERS_MAX_PEERS, RECENT_PEERS_VERSION, createRecentPeers, observeAuthenticatedPeer, parseRecentPeers, pruneRecentPeers, type RecentPeer, type RecentPeerEndpoint, type RecentPeers, } from "./recentPeers.js";
 export { aeadOpen, aeadSeal, aeadSealInto, getAeadBackend, hkdfDerive, noiseNonce, randomBytes, ReplayWindow, sha256, type AeadBackend, } from "./crypto/index.js";

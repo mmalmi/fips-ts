@@ -75,6 +75,7 @@ export class FipsNode {
         this.routing = new FipsRouting({
             identity: this.identity,
             forwarding: this.forwarding,
+            sharing: cfg.sharing,
             strictClient: cfg.strictClient,
             assertNodeAllowed: (nodeAddr) => this.admission.assertNode(nodeAddr),
             routingMode: this.routingMode,

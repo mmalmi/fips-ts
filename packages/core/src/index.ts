@@ -51,6 +51,7 @@ export {
   type AuthResponse,
 } from "./identity/auth.js";
 
+export { PeerSharing, type SharingOptions, type SharingReservation } from "./node/PeerSharing.js";
 export { PeerIdentity } from "./identity/peer.js";
 
 export {

@@ -1,3 +1,4 @@
+import type { PeerSharing } from "./PeerSharing.js";
 import type { FipsIdentity } from "../identity/index.js";
 import type { Logger, Transport, TransportAddress } from "../transport/types.js";
 
@@ -32,6 +33,7 @@ export interface FipsNodeConfig {
   forwarding?: boolean;
   /** Never publish topology or fall back to a router role. Incompatible with forwarding. */
   strictClient?: boolean;
+  sharing?: PeerSharing;
   /** Block x-only or compressed hex identities on every carrier and end-to-end session. */
   blockedPeerPubkeys?: readonly string[];
   /** Matches Rust fips-core's `node.routing.mode`. Defaults to `tree`. */

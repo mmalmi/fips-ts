@@ -209,6 +209,9 @@ export class FipsRouting {
             this.cfg.logger.warn("dropping SessionDatagram; ttl exhausted");
             return RESOLVED_VOID;
         }
+        // A transit source is only a claim. Charge the authenticated ingress neighbor.
+        if (this.cfg.forwarding && this.cfg.sharing && this.cfg.sharing.reserve(peer.pubkeyHex, fsp.length).delayMs)
+            return RESOLVED_VOID;
         if (phase === 1 || phase === 2 || hasCoordsFlag)
             this.cacheSessionCoordinates(datagram, false, false);
         if (!this.cfg.forwarding) {
