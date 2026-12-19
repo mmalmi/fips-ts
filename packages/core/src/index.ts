@@ -272,3 +272,5 @@ export type {
   TransportConnectionStateEvent,
   TransportContext,
 } from "./transport/types.js";
+
+export type { SourcePath } from "./node/SourcePaths.js";

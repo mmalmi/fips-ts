@@ -26,6 +26,7 @@ export class LearnedRouteTable {
             existing.lastSeenMs = nowMs;
             existing.expiresAtMs = expiresAtMs;
             existing.score = clamp(existing.score + 1, MIN_ROUTE_SCORE, MAX_ROUTE_SCORE);
+            existing.weight = routeWeight(existing);
             if (pathMtu !== undefined) {
                 existing.pathMtu = pathMtu;
                 existing.pathMtuExpiresAtMs = expiresAtMs;
@@ -40,7 +41,7 @@ export class LearnedRouteTable {
                 failures: 0,
                 score: 1,
                 currentWeight: 0,
-                selected: 0,
+                weight: 1,
                 pathMtu,
                 pathMtuExpiresAtMs: pathMtu === undefined ? undefined : expiresAtMs,
             });
@@ -70,6 +71,7 @@ export class LearnedRouteTable {
             return;
         route.failures += 1;
         route.score = Math.max(route.score * 0.5, MIN_ROUTE_SCORE);
+        route.weight = routeWeight(route);
         route.currentWeight = Math.min(route.currentWeight, 0);
     }
     clampPathMtu(destination, nextHop, mtu, nowMs, ttlSeconds, maxRoutesPerDestination) {
@@ -83,43 +85,46 @@ export class LearnedRouteTable {
         }
         this.learn(destination, nextHop, nowMs, ttlSeconds, maxRoutesPerDestination, mtu);
     }
-    selectNextHop(destination, nowMs, canSend) {
+    selectNextHop(destination, nowMs, canSend, advance = true) {
         const routes = this.routes.get(destination);
         if (!routes)
             return undefined;
-        this.retainLive(routes, nowMs);
-        if (routes.length === 0) {
-            this.routes.delete(destination);
-            return undefined;
-        }
-        if (routes.length === 1) {
+        if (routes.length > 1)
+            this.retainLive(routes, nowMs);
+        if (routes.length <= 1) {
             const only = routes[0];
-            if (!canSend(only.nextHop))
+            if (!only || only.expiresAtMs <= nowMs) {
+                this.routes.delete(destination);
                 return undefined;
-            only.selected += 1;
-            return only.nextHop;
+            }
+            return canSend(only.nextHop) ? only.nextHop : undefined;
         }
         let totalWeight = 0;
         let selected;
+        let best = -Infinity;
         for (const route of routes) {
             if (!canSend(route.nextHop))
                 continue;
-            const weight = routeWeight(route);
+            const weight = route.weight;
             totalWeight += weight;
-            route.currentWeight += weight;
+            const candidate = route.currentWeight + weight;
+            if (advance)
+                route.currentWeight = candidate;
             if (!selected
-                || route.currentWeight > selected.currentWeight
-                || (route.currentWeight === selected.currentWeight && compareRoutes(route, selected) < 0)) {
+                || candidate > best
+                || (candidate === best && compareRoutes(route, selected) < 0)) {
                 selected = route;
+                best = candidate;
             }
         }
         if (!selected)
             return undefined;
-        selected.currentWeight -= totalWeight;
-        selected.selected += 1;
-        const nextHop = selected.nextHop;
-        routes.sort(compareRoutes);
-        return nextHop;
+        if (advance)
+            selected.currentWeight -= totalWeight;
+        return selected.nextHop;
+    }
+    hasHop(destination, nextHop, nowMs) {
+        return this.routes.get(destination)?.some(route => route.nextHop === nextHop && route.expiresAtMs > nowMs) ?? false;
     }
     has(destination, nowMs = performance.now()) {
         const routes = this.routes.get(destination);
@@ -146,10 +151,14 @@ export class LearnedRouteTable {
     retainLive(routes, nowMs) {
         let write = 0;
         for (const route of routes) {
-            if (route.expiresAtMs > nowMs)
-                routes[write++] = route;
+            if (route.expiresAtMs > nowMs) {
+                if (routes[write] !== route)
+                    routes[write] = route;
+                write++;
+            }
         }
-        routes.length = write;
+        if (routes.length !== write)
+            routes.length = write;
     }
     sortAndTruncate(routes, maximum) {
         if (routes.length > 1)

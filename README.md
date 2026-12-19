@@ -162,3 +162,38 @@ unwritten suffix once. There are no background timers or unbounded waiting queue
 
 Run `pnpm build:packages && node scripts/simulate-sharing.mjs` to compare synthetic
 contribution multipliers, one-way transfers, identity churn and volunteered capacity.
+
+## Multipath application traffic
+
+Reply-learned routing already rotates through live learned routes. To schedule
+one session using end-to-end capacity and delay estimates, bind two to four
+connected first hops. Each can forward across additional hops. Set the best
+fallback first. Identities are hex node addresses or compressed public keys.
+
+```ts
+node.setSourcePaths(destination, [
+  { nextHop: a, bytesPerSecond: 1_000_000, delayMs: 8 },
+  { nextHop: b, bytesPerSecond: 500_000, delayMs: 12 },
+]);
+await node.sendDatagram({ dst: destination, dstPort: 42, payload });
+node.setSourcePaths(destination, []); // Resume ordinary routing.
+```
+
+Each application packet takes one eligible path with the earliest estimated
+arrival. The hints describe wire capacity and one-way delay. They do not pace
+transmission. A send fails if every bound path is unavailable or too small.
+Setup, control traffic and downstream forwarding retain their normal routing.
+The limit is 64 bound destinations per node.
+
+Datagrams may be reordered or lost. Use TCP/FIPS for ordered streams. Its ACKs
+confirm transport receipt and cannot identify or credit a particular relay.
+When session reports show over one third of at least 32 new packets reordered,
+the sender prefers the first usable path for five seconds. Shared bottlenecks
+and inaccurate estimates can still erase the gain.
+
+After `pnpm build:packages`, run `node scripts/bench-multipath.mjs` to measure
+selection cost. Run `node scripts/simulate-multipath.mjs` with an optional path
+to a built `@fips/tcp` 0.2.10 entry point (default
+`../fips-tcp/ts/dist/index.js`). It checks a 1 MiB stream and its cumulative
+ACK over simulated links, including unequal rates, delay, loss, convergence,
+a bad estimate and an outage.

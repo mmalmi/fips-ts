@@ -11,7 +11,7 @@ import { FspSession, type DecryptedFspRecord } from "../fsp/session.js";
 import { decodeFspExtensionCapabilities, FspExtensions } from "../fsp/extensions.js";
 import { unsupportedTraversalAnswer } from "../fsp/unsupportedTraversal.js";
 import {
-  FSP_FLAG_CP, FSP_FLAG_DIRECT_TRANSPORT, FSP_FLAG_K, FSP_FLAG_U, FSP_INNER_HEADER_LEN,
+  FSP_AEAD_TAG_LEN, FSP_ESTABLISHED_HEADER_LEN, FSP_FLAG_CP, FSP_FLAG_DIRECT_TRANSPORT, FSP_FLAG_K, FSP_FLAG_U, FSP_INNER_HEADER_LEN,
   FSP_MSG_COORDS_WARMUP, FSP_MSG_DATA, FSP_MSG_ENDPOINT_DATA, FSP_MSG_RECEIVER_REPORT,
   FSP_MSG_TRAVERSAL_ANSWER, FSP_MSG_TRAVERSAL_OFFER, FSP_PHASE_ESTABLISHED,
   parseFspEstablished, peekFspPhase, type DataPacket,
@@ -30,7 +30,13 @@ import { peerNodeAddr, sameCompressedIdentity, type AdjacentPeer } from "./PeerS
 import { RESOLVED_VOID } from "./routingHelpers.js";
 
 
-interface SessionMessageOptions { forceWrapped?: boolean; routeNeutral?: boolean; allowTransportResolve?: boolean; }
+const FRAME_BYTES = FSP_ESTABLISHED_HEADER_LEN + FSP_INNER_HEADER_LEN + FSP_AEAD_TAG_LEN;
+interface SessionMessageOptions {
+  forceWrapped?: boolean;
+  routeNeutral?: boolean;
+  allowTransportResolve?: boolean;
+  applicationBytes?: number;
+}
 
 interface FspSessionManagerConfig {
   identity: FipsIdentity;
@@ -152,6 +158,12 @@ export class FspSessionManager {
   private transmitDatagram(session: Session, data: DataPacket, allowTransportResolve: boolean): Promise<void> {
     const routeNeutral = data.dstPort === LINK_NEGOTIATION_SERVICE_PORT && !!decodeFspExtensionCapabilities(data);
     if (!routeNeutral) {
+      const destHex = (session.remoteNodeHex ??= nodeAddrToHex(session.remoteNodeAddr));
+      if (this.cfg.routing.hasSourcePaths?.(destHex)) {
+        return this.sendEncryptedFrame(session, flags => session.fsp.encryptDatagram(data, flags), {
+          forceWrapped: true, allowTransportResolve, applicationBytes: FRAME_BYTES + 4 + data.payload.length,
+        });
+      }
       const directPeer = this.directPeerForSession(session);
       if (directPeer) {
         this.cfg.assertNodeAllowed?.(session.remoteNodeAddr);
@@ -161,7 +173,6 @@ export class FspSessionManager {
           session.fsp.encryptDatagram(data, FSP_FLAG_DIRECT_TRANSPORT | (session.currentKBit ? FSP_FLAG_K : 0)),
         );
       }
-      const destHex = (session.remoteNodeHex ??= nodeAddrToHex(session.remoteNodeAddr));
       const nextHop = this.cfg.routing.peekNextHop?.(destHex);
       if (nextHop && session.routeWarmup?.peer === nextHop && session.routeWarmup.remaining === 0) {
         this.cfg.assertNodeAllowed?.(session.remoteNodeAddr);
@@ -193,6 +204,11 @@ export class FspSessionManager {
   private sendSessionMessage(
     session: Session, msgType: number, payload: Uint8Array, options: SessionMessageOptions = {},
   ): Promise<void> {
+    if (msgType === FSP_MSG_ENDPOINT_DATA && this.cfg.routing.hasSourcePaths?.(
+      session.remoteNodeHex ??= nodeAddrToHex(session.remoteNodeAddr),
+    )) {
+      options = { ...options, forceWrapped: true, applicationBytes: FRAME_BYTES + payload.length };
+    }
     const sent = this.sendEncryptedFrame(session, (flags) => session.fsp.encryptMessage(msgType, payload, flags), options);
     return msgType === FSP_MSG_ENDPOINT_DATA ? this.recordApplicationSend(session, sent) : sent;
   }
@@ -212,7 +228,13 @@ export class FspSessionManager {
       const flags = session.currentKBit ? FSP_FLAG_K : 0;
       const frames: Uint8Array[] = [];
       if (!options.routeNeutral) {
-        if (session.routeWarmup?.peer !== nextHop) session.routeWarmup = { peer: nextHop, remaining: 5 };
+        if (session.routeWarmup?.peer !== nextHop) {
+          // A striped stream alternates carriers. Warm each carrier once,
+          // without retaining disconnected peers or restarting on every turn.
+          const warmups = session.warmups ??= new WeakMap();
+          session.routeWarmup = warmups.get(nextHop) ?? { peer: nextHop, remaining: 5 };
+          warmups.set(nextHop, session.routeWarmup);
+        }
         const destCoords = this.cfg.routing.coordinatesFor(destHex);
         if (session.routeWarmup.remaining > 0 && destCoords && !bytesEqual(peerNodeAddr(nextHop), session.remoteNodeAddr)) {
           frames.push(session.fsp.encryptMessage(FSP_MSG_COORDS_WARMUP, EMPTY_BYTES, flags, {
@@ -223,7 +245,10 @@ export class FspSessionManager {
       }
       frames.push(encode(flags));
       return frames;
-    }, { allowTransportResolve: options.allowTransportResolve, targetPubkey: session.remotePubkey, destNodeHex: destHex });
+    }, {
+      allowTransportResolve: options.allowTransportResolve, targetPubkey: session.remotePubkey,
+      destNodeHex: destHex, applicationBytes: options.applicationBytes,
+    });
   }
 
   async sendReceiverReports(): Promise<void> {
@@ -427,6 +452,10 @@ export class FspSessionManager {
   private dispatchAuthenticatedRecord(
     session: Session, receiveFsp: FspSession, srcNodeHex: string, result: DecryptedFspRecord, nowMs: number,
   ): Promise<void> | void {
+    if (result.msgType === FSP_MSG_RECEIVER_REPORT && receiveFsp === session.fsp && result.payload) {
+      this.cfg.routing.noteSourceReport?.(srcNodeHex, result.payload, nowMs);
+      return;
+    }
     if (result.msgType === FSP_MSG_TRAVERSAL_OFFER && result.payload && receiveFsp.remotePubkey) {
       this.cfg.assertPeerAllowed?.(receiveFsp.remotePubkey);
       const answer = unsupportedTraversalAnswer(
@@ -469,6 +498,7 @@ export class FspSessionManager {
     session.previousFsp = { fsp: session.fsp, kBit: session.currentKBit, expiresAtMs: nowMs + FSP_REKEY_DRAIN_MS, awaitingKeyPhase: true };
     session.fsp = receiveFsp;
     session.receiverReports?.resetEpoch();
+    this.cfg.routing.resetSourceFeedback?.(srcNodeHex);
     session.currentKBit = receivedKBit;
     this.clearPendingResponder(session);
     this.syncSessionRemoteKey(session, receiveFsp.remotePubkey);
@@ -631,8 +661,9 @@ export class FspSessionManager {
     session.previousFsp?.fsp.close();
     session.fsp.close();
     session.fsp = replacement;
+    this.cfg.routing.resetSourceFeedback?.(srcNodeHex);
     session.currentKBit = false;
-    session.previousFsp = session.receiverReports = session.routeWarmup = undefined;
+    session.previousFsp = session.receiverReports = session.routeWarmup = session.warmups = undefined;
     session.extensions = new FspExtensions();
     this.syncSessionRemoteKey(session, replacement.remotePubkey);
     this.cfg.logger.debug("replaced restarted FSP session", srcNodeHex);
@@ -763,6 +794,7 @@ export class FspSessionManager {
   private teardownSession(nodeHex: string, session: Session, emitClosed: boolean, fallbackPubkey?: string): void {
     this.closeSessionHandles(session);
     this.sessions.delete(nodeHex);
+    this.cfg.routing.resetSourceFeedback?.(nodeHex);
     this.syncReportTimer();
     if (emitClosed) {
       this.cfg.emitSession({

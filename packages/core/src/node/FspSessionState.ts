@@ -29,6 +29,7 @@ export interface Session {
   setupReject?: (err: Error) => void;
   receiverReports?: ReceiverReports;
   routeWarmup?: { peer: AdjacentPeer; remaining: number };
+  warmups?: WeakMap<AdjacentPeer, { peer: AdjacentPeer; remaining: number }>;
   lastCoordsWarmupErrorMs?: number;
   extensions?: FspExtensions;
 }
@@ -158,12 +159,15 @@ export function handleFspRoutingErrorSignal(
   const session = sessions.get(destHex);
   if (!session || (session.fsp.state !== "established" && session.fsp.state !== "handshaking")) return;
   const activeHop = routing.peekNextHop?.(destHex);
-  if (activeHop !== peer && session.routeWarmup?.peer !== peer) return;
+  // A warmup from a previous binding is not evidence of an active path.
+  if (activeHop !== peer && session.routeWarmup?.peer !== peer
+    && !(session.warmups?.has(peer) && routing.isSourceCarrier?.(destHex, peer))) return;
   if (signal.kind === "mtuExceeded") {
     routing.handleMtuExceeded?.(destHex, peer, signal.mtu);
     return;
   }
-  session.routeWarmup = undefined;
+  session.warmups?.delete(peer);
+  if (session.routeWarmup?.peer === peer) session.routeWarmup = undefined;
   if (signal.kind === "pathBroken") {
     routing.handlePathBroken?.(destHex, peer, bytesEqual(signal.reporter, peerNodeAddr(peer)));
   }

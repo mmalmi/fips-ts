@@ -514,6 +514,20 @@ export class FipsNode {
         this.nextFmpSessionIdx = (value + 1) >>> 0 || 1;
         return value;
     }
+    /** Bind local application traffic to two to four permitted first hops.
+     * Setup and transit routing are unchanged. Delivery may reorder. An empty
+     * array restores native routing. Bindings are cleared on stop. */
+    setSourcePaths(destination, paths) {
+        const target = sessionEventNodeHex(destination);
+        if (!target || paths.length > 4)
+            throw new RangeError("invalid destination or path count");
+        this.routing.setSourcePaths(target, paths.map(path => {
+            const nextHop = sessionEventNodeHex(path.nextHop);
+            if (!nextHop)
+                throw new RangeError("invalid first hop");
+            return { ...path, nextHop };
+        }));
+    }
     /** Send a service datagram to a target identity (adjacent or routable). */
     sendDatagram(args) {
         if (this.admissionUpdating)

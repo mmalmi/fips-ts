@@ -38,6 +38,10 @@ export interface Session {
         peer: AdjacentPeer;
         remaining: number;
     };
+    warmups?: WeakMap<AdjacentPeer, {
+        peer: AdjacentPeer;
+        remaining: number;
+    }>;
     lastCoordsWarmupErrorMs?: number;
     extensions?: FspExtensions;
 }

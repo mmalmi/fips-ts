@@ -31,6 +31,7 @@ import {
 
 import { BloomRouting } from "./BloomRouting.js";
 import { FipsLookup, type LookupReversePath } from "./FipsLookup.js";
+import { SourcePaths, type SourcePath } from "./SourcePaths.js";
 import { LearnedRouteTable } from "./LearnedRouteTable.js";
 import { OriginLookupRegistry } from "./OriginLookupRegistry.js";
 import { peerNodeAddr, peerNodeKey, type AdjacentPeer } from "./PeerState.js";
@@ -90,6 +91,7 @@ export class FipsRouting {
   private readonly pendingRouteResolutions = new Map<string, PendingRouteResolution>();
   private readonly lookupReversePaths = new Map<string, LookupReversePath>();
   private readonly originLookups = new OriginLookupRegistry(MAX_PENDING_ORIGIN_LOOKUPS);
+  private readonly sourcePaths = new Map<string, SourcePaths>();
   private readonly learnedRoutes = new LearnedRouteTable();
   private readonly coordCache = new Map<string, NodeAddr[]>();
   private readonly treeHopCache = new Map<string, { version: number; coords: NodeAddr[]; nextHop: string }>();
@@ -146,12 +148,44 @@ export class FipsRouting {
 
   /** Whether a currently usable carrier can still route to this identity. */
   hasUsableRoute(nodeAddrHex: string): boolean {
-    return this.nextHopFor(nodeAddrHex) !== undefined;
+    return this.peekNextHop(nodeAddrHex) !== undefined;
   }
 
-  /** Synchronous next-hop lookup for steady-state outbound fast paths. */
+  setSourcePaths(destination: string, paths: readonly SourcePath[]): void {
+    if (!paths.length) { this.sourcePaths.delete(destination); return; }
+    if (destination === this.localNodeAddrHex || (this.sourcePaths.size >= 64 && !this.sourcePaths.has(destination))) {
+      throw new RangeError("invalid or excess source binding");
+    }
+    const binding = new SourcePaths(paths);
+    for (const { nextHop } of paths) {
+      const peer = this.usableCarrier(nextHop, destination, undefined, 0, 0);
+      if (!peer || (peer.clientOnly && nextHop !== destination)) throw new Error("unavailable first hop");
+    }
+    this.sourcePaths.set(destination, binding);
+  }
+
+  noteSourceReport(destination: string, report: Uint8Array, nowMs: number): void {
+    this.sourcePaths.get(destination)?.receiverReport(report, nowMs);
+  }
+
+  resetSourceFeedback(destination: string): void {
+    this.sourcePaths.get(destination)?.resetFeedback();
+  }
+
+  isSourceCarrier(destination: string, peer: AdjacentPeer): boolean {
+    const hop = peerNodeKey(peer);
+    const bound = this.sourcePaths.get(destination);
+    return peer.link.state === "established" && (bound ? bound.includes(hop)
+      : this.cfg.routingMode === "reply_learned" && this.learnedRoutes.hasHop(destination, hop, performance.now()));
+  }
+
+  hasSourcePaths(destination: string): boolean {
+    return this.sourcePaths.has(destination);
+  }
+
+  /** Checking availability must not consume a scheduler turn. */
   peekNextHop(nodeAddrHex: string): AdjacentPeer | undefined {
-    return this.nextHopFor(nodeAddrHex);
+    return this.nextHopFor(nodeAddrHex, undefined, 0, undefined, false);
   }
 
   stop(): void {
@@ -159,6 +193,7 @@ export class FipsRouting {
     this.pendingRouteResolutions.clear();
     this.lookup.stop();
     this.learnedRoutes.clear();
+    this.sourcePaths.clear();
     this.coordCache.clear();
     this.treeHopCache.clear();
     this.treeState.reset();
@@ -385,12 +420,37 @@ export class FipsRouting {
   sendFspToward(
     remoteNodeAddr: NodeAddr,
     fspFrame: OutboundSessionDatagram["payload"],
-    options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array; destNodeHex?: string },
+    options?: { allowTransportResolve?: boolean; targetPubkey?: Uint8Array; destNodeHex?: string; applicationBytes?: number },
   ): Promise<void> {
+    if (options?.applicationBytes !== undefined && options.destNodeHex) {
+      const paths = this.sourcePaths.get(options.destNodeHex);
+      if (paths) return this.sendBound(paths, remoteNodeAddr, options.destNodeHex, fspFrame, options.applicationBytes);
+    }
     return this.sendSessionDatagram({
       ttl: 64, pathMtu: 0xffff,
       srcAddr: this.cfg.identity.nodeAddr, destAddr: remoteNodeAddr, payload: fspFrame,
     }, undefined, options);
+  }
+
+  private async sendBound(
+    paths: SourcePaths, destAddr: NodeAddr, dest: string, payload: OutboundSessionDatagram["payload"], bytes: number,
+  ): Promise<void> {
+    const now = performance.now();
+    const wireBytes = bytes + ROUTED_FRAME_OVERHEAD;
+    const peer = paths.select(now, wireBytes, hop => {
+      const candidate = this.usableCarrier(hop, dest, undefined, wireBytes, now);
+      return candidate?.clientOnly && hop !== dest ? undefined : candidate;
+    });
+    if (!peer) throw new Error("no usable bound source path");
+    const frames = typeof payload === "function" ? payload(peer) : [payload];
+    for (const frame of frames) {
+      if (this.pathMtuFor(dest, peer, now) < frame.length + ROUTED_FRAME_OVERHEAD) {
+        throw new Error("frame exceeds bound path MTU");
+      }
+      await this.sendSessionDatagramVia(peer, {
+        ttl: 64, pathMtu: 0xffff, srcAddr: this.cfg.identity.nodeAddr, destAddr, payload: frame,
+      });
+    }
   }
 
   sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void> {
@@ -667,6 +727,7 @@ export class FipsRouting {
     excludedPeer?: AdjacentPeer,
     minMtu = 0,
     nowMs = minMtu > 0 || this.cfg.routingMode === "reply_learned" ? performance.now() : 0,
+    advance = true,
   ): AdjacentPeer | undefined {
     const direct = this.usableCarrier(destNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
     if (direct) return direct;
@@ -678,7 +739,7 @@ export class FipsRouting {
         if (peer) return peer;
       }
     }
-    return this.selectIndirectNextHop(destNodeHex, destCoords, excludedPeer, minMtu, nowMs);
+    return this.selectIndirectNextHop(destNodeHex, destCoords, excludedPeer, minMtu, nowMs, advance);
   }
 
   private selectIndirectNextHop(
@@ -687,6 +748,7 @@ export class FipsRouting {
     excludedPeer: AdjacentPeer | undefined,
     minMtu: number,
     nowMs: number,
+    advance: boolean,
   ): AdjacentPeer | undefined {
     let cachedHop: string | undefined;
     let cachedPeer: AdjacentPeer | undefined;
@@ -699,7 +761,7 @@ export class FipsRouting {
       return true;
     };
     if (this.cfg.routingMode === "reply_learned") {
-      const learnedNodeHex = this.learnedRoutes.selectNextHop(destNodeHex, nowMs, canSend);
+      const learnedNodeHex = this.learnedRoutes.selectNextHop(destNodeHex, nowMs, canSend, advance);
       if (learnedNodeHex) {
         return learnedNodeHex === cachedHop ? cachedPeer : this.usableCarrier(learnedNodeHex, destNodeHex, excludedPeer, minMtu, nowMs);
       }

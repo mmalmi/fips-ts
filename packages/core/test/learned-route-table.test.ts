@@ -72,3 +72,16 @@ describe("Rust-compatible reply-learned route table", () => {
     expect(table.has("dest-0", 1_000 + 4_500 * 100)).toBe(false);
   });
 });
+
+it("previewing the next hop does not consume one of two equal branches", () => {
+  const routes = new LearnedRouteTable();
+  for (const hop of ["a", "b"]) routes.learn("dst", hop, 1000, 60, 4);
+  const sent = [];
+  for (let i = 0; i < 10; i++) {
+    const preview = routes.selectNextHop("dst", 1001, () => true, false);
+    const used = routes.selectNextHop("dst", 1001, () => true);
+    expect(used).toBe(preview);
+    sent.push(used);
+  }
+  expect(sent.filter(h => h === "a")).toHaveLength(5);
+});

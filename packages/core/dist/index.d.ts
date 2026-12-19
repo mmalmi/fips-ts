@@ -20,3 +20,4 @@ export { FipsNode } from "./node/FipsNode.js";
 export type { Clock, DatagramEvent, EndpointDataEvent, ErrorEvent, FipsEventName, FipsEventMap, FipsNodeConfig, FipsServiceHandler, PeerEvent, RandomSource, ServiceContext, ServiceRegistration, SessionEvent, } from "./node/types.js";
 export { AsyncEventStream, addBounded, emptyAsyncIterable, noopLogger, putBounded, transportAddressKey, } from "./transport/types.js";
 export type { DiscoveredPeer, Logger, ReceivedTransportPacket, Transport, TransportAddress, TransportConnectionStateEvent, TransportContext, } from "./transport/types.js";
+export type { SourcePath } from "./node/SourcePaths.js";

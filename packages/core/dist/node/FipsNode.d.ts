@@ -1,6 +1,7 @@
 import type { FipsIdentity } from "../identity/index.js";
 import { type TransportAddress } from "../transport/types.js";
 import type { FipsEventName, FipsEventMap, FipsNodeConfig, FipsServiceHandler } from "./types.js";
+import type { SourcePath } from "./SourcePaths.js";
 export declare class FipsNode {
     readonly identity: FipsIdentity;
     readonly forwarding: boolean;
@@ -59,6 +60,10 @@ export declare class FipsNode {
     private connectKnownPeer;
     private connectAdjacentPeer;
     private allocateFmpSessionIdx;
+    /** Bind local application traffic to two to four permitted first hops.
+     * Setup and transit routing are unchanged. Delivery may reorder. An empty
+     * array restores native routing. Bindings are cleared on stop. */
+    setSourcePaths(destination: string, paths: readonly SourcePath[]): void;
     /** Send a service datagram to a target identity (adjacent or routable). */
     sendDatagram(args: {
         dst: string;

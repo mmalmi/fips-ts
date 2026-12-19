@@ -3,6 +3,7 @@ import type { FipsIdentity } from "../identity/index.js";
 import { type NodeAddr } from "../nodeaddr/index.js";
 import { type SessionDatagram } from "../protocol/link.js";
 import { type Logger, type Transport, type TransportAddress } from "../transport/types.js";
+import { type SourcePath } from "./SourcePaths.js";
 import { type AdjacentPeer } from "./PeerState.js";
 type OutboundSessionDatagram = Omit<SessionDatagram, "payload"> & {
     payload: Uint8Array | ((nextHop: AdjacentPeer) => Uint8Array[]);
@@ -34,6 +35,7 @@ export declare class FipsRouting {
     private readonly pendingRouteResolutions;
     private readonly lookupReversePaths;
     private readonly originLookups;
+    private readonly sourcePaths;
     private readonly learnedRoutes;
     private readonly coordCache;
     private readonly treeHopCache;
@@ -55,7 +57,12 @@ export declare class FipsRouting {
     cacheAuthenticatedCoordinates(nodeAddr: NodeAddr, coords: NodeAddr[]): void;
     /** Whether a currently usable carrier can still route to this identity. */
     hasUsableRoute(nodeAddrHex: string): boolean;
-    /** Synchronous next-hop lookup for steady-state outbound fast paths. */
+    setSourcePaths(destination: string, paths: readonly SourcePath[]): void;
+    noteSourceReport(destination: string, report: Uint8Array, nowMs: number): void;
+    resetSourceFeedback(destination: string): void;
+    isSourceCarrier(destination: string, peer: AdjacentPeer): boolean;
+    hasSourcePaths(destination: string): boolean;
+    /** Checking availability must not consume a scheduler turn. */
     peekNextHop(nodeAddrHex: string): AdjacentPeer | undefined;
     stop(): void;
     removePeer(peerNodeAddr: NodeAddr): void;
@@ -79,7 +86,9 @@ export declare class FipsRouting {
         allowTransportResolve?: boolean;
         targetPubkey?: Uint8Array;
         destNodeHex?: string;
+        applicationBytes?: number;
     }): Promise<void>;
+    private sendBound;
     sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void>;
     private sendSessionDatagramVia;
     handlePathBroken(destHex: string, peer: AdjacentPeer, reporterIsAdjacent: boolean): void;
