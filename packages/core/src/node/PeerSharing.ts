@@ -6,7 +6,6 @@ export interface SharingOptions {
   freePeerBurst?: number;
   freeTotalRate?: number;
   freeTotalBurst?: number;
-  freeDailyBytes?: number;
   /** Return true under local load, on a metered connection, or on battery. */
   paused?: () => boolean;
   now?: () => number;
@@ -53,9 +52,6 @@ export interface SharingReservation {
 /** One ledger for a node's authenticated transit neighbors and verified application peers. */
 export class PeerSharing {
   private readonly accounts = new Map<string, Account>();
-  private readonly hours = new Float64Array(25);
-  private freeUsed = 0;
-  private hour = 0;
   private last = 0;
   private epoch = -1;
   private bytes = 0;
@@ -73,7 +69,6 @@ export class PeerSharing {
       burst: options.freePeerBurst ?? 16_384,
       pool: options.freeTotalRate ?? 32_768,
       totalBurst: options.freeTotalBurst ?? 65_536,
-      daily: options.freeDailyBytes ?? 100 * 1024 * 1024,
     };
     for (const n of Object.values(this.limits)) {
       if (!Number.isSafeInteger(n) || n < 0 || n > 2 ** 40) throw new RangeError("invalid sharing limit");
@@ -121,13 +116,6 @@ export class PeerSharing {
   private advance(now: number): void {
     const epoch = Math.floor(now / INTERVAL);
     if (epoch === this.epoch) return;
-    const hour = Math.floor(now / HOUR);
-    this.hour = Math.max(this.hour, hour - this.hours.length);
-    while (this.hour < hour) {
-      const i = ++this.hour % this.hours.length;
-      this.freeUsed -= this.hours[i]!;
-      this.hours[i] = 0;
-    }
     const capacity = Math.floor(this.limits.rate / 4);
     // Retain a weighted share for contenders. Peers that stopped asking
     // release their unused share at the next boundary, even with a large bank.
@@ -199,14 +187,11 @@ export class PeerSharing {
 
   private takeFree(a: Account, now: number, free: number): number {
     const l = this.limits;
-    if (free + this.freeUsed > l.daily) return Infinity;
     const delay = Math.max(a.free.delay(now, l.free, l.burst, free),
       this.pool.delay(now, l.pool, l.totalBurst, free));
     if (delay) return delay;
     a.free.tokens -= free;
     this.pool.tokens -= free;
-    this.freeUsed += free;
-    this.hours[this.hour % 25]! += free;
     return 0;
   }
 
@@ -214,7 +199,6 @@ export class PeerSharing {
     const l = this.limits;
     const revision = a.revision;
     const epoch = this.epoch;
-    const hour = this.hour;
     let done = false;
     return { delayMs: 0, refund: (unused) => {
       if (done || !Number.isSafeInteger(unused) || unused <= 0 || unused > bytes) return;
@@ -222,10 +206,6 @@ export class PeerSharing {
       const returned = Math.min(free, unused);
       a.free.tokens = Math.min(l.burst, a.free.tokens + returned);
       this.pool.tokens = Math.min(l.totalBurst, this.pool.tokens + returned);
-      if (this.hour - hour < 25) {
-        this.freeUsed -= returned;
-        this.hours[hour % 25]! -= returned;
-      }
       // An application may have revoked a credit grant during an async write.
       if (!paid) {
         if (revision === a.revision) a.credit += Math.min(credit, unused - returned);

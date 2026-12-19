@@ -40,7 +40,7 @@ describe("peer sharing", () => {
     const peerOf = (id: typeof local) => ({ pubkey: id.publicKey, pubkeyHex: toHex(id.publicKey),
       transport: { mtu: 1400 }, link: { state: "established" } }) as AdjacentPeer;
     const peer = peerOf(remote), target = peerOf(dest);
-    const sharing = new PeerSharing({ freeDailyBytes: 0 });
+    const sharing = new PeerSharing({ freeTotalBurst: 0 });
     const outputs: string[] = [];
     const routing = new FipsRouting({
       identity: local, forwarding: true, sharing, routingMode: "reply_learned", transports: [],

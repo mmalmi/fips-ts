@@ -150,9 +150,9 @@ wallet spending. Balances are volatile, expire after 24 hours of inactivity and
 are bounded at 64 MiB each. Saved work can be spent during a later transfer.
 
 Defaults give every peer 8 KiB/s of free capacity (16 KiB burst), shared across
-all peers at 32 KiB/s (64 KiB burst) and 100 MiB per rolling day, conservatively
-rounded to whole hours. Set `freePeerRate`, `freeTotalRate`, their corresponding
-burst sizes and `freeDailyBytes` higher to donate more without requiring repayment.
+all peers at 32 KiB/s (64 KiB burst). Both allowances refill continuously.
+Raise `freePeerRate`, `freeTotalRate` and the corresponding burst sizes to
+donate more without requiring repayment.
 The shared ceiling of 16 MiB/s and 16,384 admissions/s applies in 250 ms windows
 to all peers. Each admission is a forwarded session payload or application chunk,
 excluding protocol overhead. This limits accepted work, not incoming link processing.

@@ -6,7 +6,6 @@ export interface SharingOptions {
     freePeerBurst?: number;
     freeTotalRate?: number;
     freeTotalBurst?: number;
-    freeDailyBytes?: number;
     /** Return true under local load, on a metered connection, or on battery. */
     paused?: () => boolean;
     now?: () => number;
@@ -19,9 +18,6 @@ export interface SharingReservation {
 /** One ledger for a node's authenticated transit neighbors and verified application peers. */
 export declare class PeerSharing {
     private readonly accounts;
-    private readonly hours;
-    private freeUsed;
-    private hour;
     private last;
     private epoch;
     private bytes;
