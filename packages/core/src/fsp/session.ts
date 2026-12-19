@@ -97,6 +97,8 @@ export class FspSession {
   private remoteCoords?: NodeAddr[];
   private txCounter = 0n;
   private sessionStartMs = 0;
+  /** Same wrapping clock as our encrypted timestamp field. */
+  elapsedMs(now: number): number { return Math.floor(now - this.sessionStartMs) >>> 0; }
   private replay = new ReplayWindow();
 
   state: "init" | "handshaking" | "established" | "closed" = "init";

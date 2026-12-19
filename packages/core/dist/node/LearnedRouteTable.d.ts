@@ -1,3 +1,15 @@
+interface LearnedRoute {
+    nextHop: string;
+    lastSeenMs: number;
+    expiresAtMs: number;
+    successes: number;
+    failures: number;
+    score: number;
+    currentWeight: number;
+    weight: number;
+    pathMtu?: number;
+    pathMtuExpiresAtMs?: number;
+}
 /**
  * TypeScript port of Rust fips-core's reply-learned route table.
  *
@@ -8,6 +20,8 @@ export declare class LearnedRouteTable {
     private readonly routes;
     private lastPruneMs;
     learn(destination: string, nextHop: string, nowMs: number, ttlSeconds: number, maxRoutesPerDestination: number, pathMtu?: number): void;
+    hasAlternatives(destination: string): boolean;
+    candidates(destination: string): readonly LearnedRoute[] | undefined;
     get hasAny(): boolean;
     pathMtu(destination: string, nextHop: string, nowMs: number): number | undefined;
     recordFailure(destination: string, nextHop: string): void;
@@ -20,3 +34,4 @@ export declare class LearnedRouteTable {
     private retainLive;
     private sortAndTruncate;
 }
+export {};

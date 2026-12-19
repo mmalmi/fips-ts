@@ -51,6 +51,8 @@ export declare class FspSession {
     private remoteCoords?;
     private txCounter;
     private sessionStartMs;
+    /** Same wrapping clock as our encrypted timestamp field. */
+    elapsedMs(now: number): number;
     private replay;
     state: "init" | "handshaking" | "established" | "closed";
     constructor(init: FspSessionInit);

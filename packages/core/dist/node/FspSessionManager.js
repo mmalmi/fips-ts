@@ -397,7 +397,7 @@ export class FspSessionManager {
     }
     dispatchAuthenticatedRecord(session, receiveFsp, srcNodeHex, result, nowMs) {
         if (result.msgType === FSP_MSG_RECEIVER_REPORT && receiveFsp === session.fsp && result.payload) {
-            this.cfg.routing.noteSourceReport?.(srcNodeHex, result.payload, nowMs);
+            this.cfg.routing.noteSourceReport?.(srcNodeHex, result.payload, nowMs, receiveFsp.elapsedMs(nowMs));
             return;
         }
         if (result.msgType === FSP_MSG_TRAVERSAL_OFFER && result.payload && receiveFsp.remotePubkey) {

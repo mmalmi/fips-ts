@@ -44,6 +44,7 @@ export class LearnedRouteTable {
     const existing = routes.find((route) => route.nextHop === nextHop);
     if (existing) {
       existing.successes += 1;
+      existing.failures = 0;
       existing.lastSeenMs = nowMs;
       existing.expiresAtMs = expiresAtMs;
       existing.score = clamp(existing.score + 1, MIN_ROUTE_SCORE, MAX_ROUTE_SCORE);
@@ -76,6 +77,14 @@ export class LearnedRouteTable {
       }
     }
     this.routes.set(destination, routes);
+  }
+
+  hasAlternatives(destination: string): boolean {
+    return (this.routes.get(destination)?.length ?? 0) > 1;
+  }
+
+  candidates(destination: string): readonly LearnedRoute[] | undefined {
+    return this.routes.get(destination);
   }
 
   get hasAny(): boolean {
@@ -113,6 +122,9 @@ export class LearnedRouteTable {
       return;
     }
     this.learn(destination, nextHop, nowMs, ttlSeconds, maxRoutesPerDestination, mtu);
+    // An MTU error alone cannot qualify a new relay for an automatic trial.
+    const hint = this.routes.get(destination)?.find(route => route.nextHop === nextHop);
+    if (hint) hint.successes = 0;
   }
 
   selectNextHop(

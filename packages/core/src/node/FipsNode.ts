@@ -115,6 +115,7 @@ export class FipsNode {
       strictClient: cfg.strictClient,
       assertNodeAllowed: (nodeAddr) => this.admission.assertNode(nodeAddr),
       routingMode: this.routingMode,
+      adaptiveMultipath: cfg.adaptiveMultipath,
       defaultRoute: this.defaultRoute,
       transports: this.transports,
       logger: this.logger,

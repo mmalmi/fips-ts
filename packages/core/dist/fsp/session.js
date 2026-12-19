@@ -40,6 +40,8 @@ export class FspSession {
     remoteCoords;
     txCounter = 0n;
     sessionStartMs = 0;
+    /** Same wrapping clock as our encrypted timestamp field. */
+    elapsedMs(now) { return Math.floor(now - this.sessionStartMs) >>> 0; }
     replay = new ReplayWindow();
     state = "init";
     constructor(init) {

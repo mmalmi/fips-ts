@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { FspSession } from "../src/fsp/session.js";
-import { decodeFspEstablished, FSP_FLAG_CP, FSP_MSG_ENDPOINT_DATA } from "../src/fsp/wire.js";
+import { decodeFspEstablished, FSP_FLAG_CP, FSP_MSG_ENDPOINT_DATA, FSP_MSG_RECEIVER_REPORT } from "../src/fsp/wire.js";
 import { identityFromSecretKey } from "../src/identity/index.js";
 import { nodeAddrToHex } from "../src/nodeaddr/index.js";
 import { toHex } from "../src/codec/hex.js";
@@ -8,7 +8,7 @@ import { FipsNode } from "../src/node/FipsNode.js";
 import { decodeSessionDatagramPayload, LinkMessageType } from "../src/protocol/link.js";
 
 // Keep the real session manager, routing, and FSP encryption; only the carrier is a sink.
-async function setup() {
+async function setup(adaptiveMultipath?: boolean) {
   const [local, remote, first, second] = await Promise.all([0x31, 0x32, 0x33, 0x34]
     .map((value) => identityFromSecretKey(new Uint8Array(32).fill(value))));
   const initiator = new FspSession({ identity: local, role: "initiator", remotePubkey: remote.publicKey });
@@ -17,7 +17,7 @@ async function setup() {
     responder.handleMsg1(initiator.buildMsg1(() => new Uint8Array()), () => new Uint8Array()),
     () => new Uint8Array(),
   ));
-  const node = new FipsNode({ identity: local, transports: [], routingMode: "reply_learned" });
+  const node = new FipsNode({ identity: local, transports: [], routingMode: "reply_learned", adaptiveMultipath });
   const internal = node as any;
   const destination = nodeAddrToHex(remote.nodeAddr);
   internal.sessionManager.sessions.set(destination, {
@@ -72,7 +72,7 @@ it("warms a changed transit before its first payload and stops after the bounded
   }
 });
 
-it.each([true, false])("stripes service data, bounded warmup and reverse delivery (explicit=%s)", async explicit => {
+it.each([true, false])("service data uses bounded warmup and permits reverse delivery (explicit=%s)", async explicit => {
   const { node, internal, destination, packets, responder, peer1, peer2, dst } = await setup();
   const paths = [peer1, peer2].map(p => ({ nextHop: p.pubkeyHex, bytesPerSecond: 1024, delayMs: 8 }));
   if (explicit) {
@@ -86,7 +86,8 @@ it.each([true, false])("stripes service data, bounded warmup and reverse deliver
   for (let i = 0; i < 40; i++) {
     await node.sendDatagram({ dst, dstPort: 42, payload: Uint8Array.of(i) });
   }
-  expect(sends).toEqual([25, 25]);
+  if (explicit) expect(sends).toEqual([25, 25]);
+  else expect(sends.sort((a, b) => a - b)).toEqual([0, 45]);
   const frames = packets.map(packet => decodeSessionDatagramPayload(packet).payload).reverse();
   const received = frames.flatMap(frame => {
     const record = responder.decryptIncoming(frame);
@@ -108,4 +109,53 @@ it.each([true, false])("stripes service data, bounded warmup and reverse deliver
   node.setSourcePaths(dst, []);
   await node.sendEndpointData({ dst, payload: new Uint8Array(1) });
   expect(sends).toEqual([26, 26]);
+});
+
+it.each([undefined, false])("learned routes use authenticated delivery feedback (adaptive=%s)", async enabled => {
+  let now = 100;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    const { node, internal, destination, peer1, peer2, responder, dst } = await setup(enabled);
+    internal.routing.learnReverseRoute(destination, peer2);
+    const manager = internal.sessionManager;
+    const session = manager.sessions.get(destination);
+    let primary = 0, other = 0;
+    for (const peer of [peer1, peer2]) {
+      peer.transport.send = async (_addr, packet) => {
+        const result = responder.decryptIncoming(decodeSessionDatagramPayload(packet).payload);
+        if (!result.data) return;
+        if (peer === peer1) primary++;
+        else other++;
+      };
+    }
+    const send = async (size: number) => {
+      now += 10;
+      await node.sendDatagram({ dst, dstPort: 42, payload: new Uint8Array(size) });
+    };
+    for (let second = 1; second <= 3; second++) {
+      for (let i = 0; i < 100; i++) await send(900);
+      const body = new Uint8Array(66);
+      const sample = new DataView(body.buffer);
+      sample.setBigUint64(2, BigInt(100 * second), true);
+      sample.setBigUint64(10, BigInt(100 * second), true);
+      sample.setBigUint64(18, BigInt(91000 * second), true);
+      sample.setUint32(26, second * 1000 - 20, true);
+      const report = responder.encryptMessage(FSP_MSG_RECEIVER_REPORT, body, 0);
+      await manager.handleEstablished(peer1, destination, session, report);
+    }
+    expect(primary + other).toBe(300);
+    expect(Math.min(primary, other)).toBe(0);
+    for (let i = 0; i < 16; i++) await send(900);
+    expect(Math.min(primary, other)).toBe(enabled === false ? 0 : 2);
+    if (enabled !== false) {
+      const wasOther = other;
+      for (let i = 0; i < 16; i++) await send(20);
+      expect(other - wasOther).toBe(primary > other ? 0 : 16);
+      const secondary = primary > other ? peer2 : peer1;
+      secondary.link.state = "closed";
+      const before = Math.min(primary, other);
+      for (let i = 0; i < 20; i++) await send(900);
+      expect(Math.min(primary, other)).toBe(before);
+    }
+  } finally { clock.mockRestore(); }
 });

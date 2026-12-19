@@ -16,6 +16,7 @@ interface FipsRoutingConfig {
     assertNodeAllowed?: (nodeAddr: NodeAddr) => void;
     routingMode: "tree" | "reply_learned";
     defaultRoute?: string;
+    adaptiveMultipath?: boolean;
     transports: Transport[];
     logger: Logger;
     randomBytes: (length: number) => Uint8Array;
@@ -35,6 +36,7 @@ export declare class FipsRouting {
     private readonly pendingRouteResolutions;
     private readonly lookupReversePaths;
     private readonly originLookups;
+    private readonly adaptive;
     private readonly sourcePaths;
     private readonly learnedRoutes;
     private readonly coordCache;
@@ -58,7 +60,7 @@ export declare class FipsRouting {
     /** Whether a currently usable carrier can still route to this identity. */
     hasUsableRoute(nodeAddrHex: string): boolean;
     setSourcePaths(destination: string, paths: readonly SourcePath[]): void;
-    noteSourceReport(destination: string, report: Uint8Array, nowMs: number): void;
+    noteSourceReport(destination: string, report: Uint8Array, nowMs: number, sessionMs: number): void;
     resetSourceFeedback(destination: string): void;
     isSourceCarrier(destination: string, peer: AdjacentPeer): boolean;
     hasSourcePaths(destination: string): boolean;
@@ -88,6 +90,7 @@ export declare class FipsRouting {
         destNodeHex?: string;
         applicationBytes?: number;
     }): Promise<void>;
+    private learnedApplicationHop;
     private sendBound;
     sendFspReplyToward(remoteNodeAddr: NodeAddr, fspFrame: Uint8Array, previousHop: AdjacentPeer): Promise<void>;
     private sendSessionDatagramVia;

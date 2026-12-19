@@ -165,7 +165,33 @@ contribution multipliers, one-way transfers, identity churn and volunteered capa
 
 ## Multipath application traffic
 
-Reply-learned routing already rotates through live learned routes. To schedule
+### Automatic selection
+
+With `reply_learned` routing, an unbound session can use a second observed
+relay by default. This uses authenticated receiver reports and existing
+adjacencies. It opens no new connections, sends no probe traffic and leaves
+direct delivery, explicit bindings, transit and sharing allowances alone.
+Up to 64 destinations can track a trial. Small packets stay on the primary.
+
+A trial needs two consecutive intervals of sustained traffic at similar
+delivery rates, with at least 32 packets and 32 KiB delivered per interval.
+The rate estimates delivered FSP bytes, including retransmissions. Start with
+one eighth of bulk bytes on the alternate. Grow to one quarter, one third
+and at most one half only while delivery improves by at least 5%.
+
+Back off for 30 seconds if the gain disappears, feedback goes stale, losses
+or latency grow too high, or congestion is signaled. Early arrivals can
+produce temporary gaps in the sequence. More than 5% reordering requires
+both an improving rate and a shorter round trip to continue. No receipt is
+attributed to a specific relay. Multipath cannot guarantee an improvement,
+particularly when the routes share a bottleneck.
+
+Set `adaptiveMultipath: false` on the node to disable trials. A configured
+default route retains its original routing behavior.
+
+### Explicit bindings
+
+To schedule
 one session using end-to-end capacity and delay estimates, bind two to four
 connected first hops. Each can forward across additional hops. Set the best
 fallback first. Identities are hex node addresses or compressed public keys.
@@ -187,13 +213,13 @@ The limit is 64 bound destinations per node.
 
 Datagrams may be reordered or lost. Use TCP/FIPS for ordered streams. Its ACKs
 confirm transport receipt and cannot identify or credit a particular relay.
-When session reports show over one third of at least 32 new packets reordered,
+For explicit bindings, when session reports show over one third of at least 32 new packets reordered,
 the sender prefers the first usable path for five seconds. Shared bottlenecks
 and inaccurate estimates can still erase the gain.
 
 After `pnpm build:packages`, run `node scripts/bench-multipath.mjs` to measure
 selection cost. Run `node scripts/simulate-multipath.mjs` with an optional path
-to a built `@fips/tcp` 0.2.10 entry point (default
-`../fips-tcp/ts/dist/index.js`). It checks a 1 MiB stream and its cumulative
-ACK over simulated links, including unequal rates, delay, loss, convergence,
+to a built `@fips/tcp` 0.2.11 entry point (default
+`../fips-tcp/ts/dist/index.js`). It checks 1 MiB and 12 MiB streams and their cumulative
+ACKs over simulated links, including unequal rates, delay, loss, convergence,
 a bad estimate and an outage.
