@@ -11,6 +11,7 @@ const RELAY_OPERATION_WARMUP_MS = 1_500;
 const MAX_VERIFIED_EVENT_SIGS = 512;
 const MAX_ADVERT_CONTENT_BYTES = 8 * 1_024;
 const MAX_ADVERT_ENTRIES = 32;
+const MAX_ADVERT_CREATED_AT_AHEAD_SECS = 5;
 const utf8 = new TextEncoder();
 const MAX_ADVERT_TAGS = 64;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
@@ -25,6 +26,7 @@ export class NostrPeerDiscovery {
     logger;
     cleanups = [];
     verifiedEventSigs = new Map();
+    lastPublishedCreatedAt = 0;
     stopped = false;
     constructor(opts) {
         this.identity = opts.identity;
@@ -43,7 +45,9 @@ export class NostrPeerDiscovery {
     async publishAdvert(advert) {
         if (this.stopped)
             throw new Error("Peer discovery is stopped");
-        const expiresAt = Math.floor((Date.now() + this.advertTtlMs) / 1_000);
+        const nowSecs = Math.floor(Date.now() / 1_000);
+        const createdAt = this.nextAdvertCreatedAt(nowSecs);
+        const expiresAt = createdAt + Math.floor(this.advertTtlMs / 1_000);
         const content = JSON.stringify({
             ...advert,
             endpoints: advert.endpoints.slice(0, MAX_ADVERT_ENTRIES),
@@ -52,7 +56,7 @@ export class NostrPeerDiscovery {
         if (!fitsAdvertContent(content))
             throw new RangeError("discovery advert exceeds 8 KiB");
         const event = signEvent(this.identity, {
-            created_at: Math.floor(Date.now() / 1_000),
+            created_at: createdAt,
             kind: FIPS_ADVERT_KIND,
             tags: [
                 ["d", this.discoveryApp],
@@ -147,6 +151,14 @@ export class NostrPeerDiscovery {
                     this.cleanups.splice(index, 1);
             }
         };
+    }
+    nextAdvertCreatedAt(nowSecs) {
+        const ceiling = nowSecs + MAX_ADVERT_CREATED_AT_AHEAD_SECS;
+        const next = this.lastPublishedCreatedAt === 0
+            ? nowSecs
+            : Math.max(nowSecs, Math.min(this.lastPublishedCreatedAt + 1, ceiling));
+        this.lastPublishedCreatedAt = next;
+        return next;
     }
     verifyCachedEvent(event) {
         if (computeEventId(event) !== event.id)

@@ -32,6 +32,8 @@ export interface NostrRelayClientOptions {
     webSocket?: WebSocketCtor;
     connectTimeoutMs?: number;
     publishAckTimeoutMs?: number;
+    closedReopenInitialMs?: number;
+    closedReopenMaxMs?: number;
     onClose?: () => void;
     logger?: {
         debug: (...a: unknown[]) => void;
@@ -51,6 +53,8 @@ export declare class NostrRelayClient {
     private readonly WS;
     private readonly connectTimeoutMs;
     private readonly publishAckTimeoutMs;
+    private readonly closedReopenInitialMs;
+    private readonly closedReopenMaxMs;
     private closed;
     private subCounter;
     private readonly logger;
@@ -61,6 +65,7 @@ export declare class NostrRelayClient {
     subscribe(filter: NostrFilter, cb: SubCallbacks): Promise<() => void>;
     close(): void;
     private onMessage;
+    private onSubscriptionClosed;
     private onPublishOk;
     private clearPendingPublish;
     private rejectPendingPublishes;

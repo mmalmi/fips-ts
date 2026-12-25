@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesEqual, fromHex } from "../codec/hex.js";
 import { compressedPubkeyFromXOnly, } from "../identity/index.js";
-import { deriveNodeAddr, nodeAddrToHex, } from "../nodeaddr/index.js";
+import { compareNodeAddr, deriveNodeAddr, nodeAddrToHex, } from "../nodeaddr/index.js";
 import { LinkMessageType } from "../protocol/link.js";
 import { encodeExtensionClientOnly, FMP_EXTENSION_CLIENT_ROLE } from "../protocol/extensions.js";
 import { peerNodeKey } from "./PeerState.js";
@@ -145,4 +145,15 @@ export async function resolveTransportIdentity(transports, destNodeAddr, abort, 
             abort.abort();
     }
     return resolved;
+}
+/** Drop cached coordinates rooted outside `currentRoot` after a larger-root switch. */
+export function pruneOtherRootCoordinates(coordCache, treeHopCache, prevRoot, currentRoot) {
+    if (compareNodeAddr(currentRoot, prevRoot) <= 0)
+        return;
+    for (const [key, coords] of coordCache) {
+        if (coords.length === 0 || !bytesEqual(coords.at(-1), currentRoot)) {
+            coordCache.delete(key);
+            treeHopCache.delete(key);
+        }
+    }
 }

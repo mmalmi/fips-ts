@@ -208,4 +208,55 @@ describe("routing lifecycle", () => {
     }
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("drops stale old-root coordinates from coordCache when switching to a larger root", async () => {
+    const identities = await Promise.all([0x11, 0x22, 0x33, 0x44, 0x55].map((b) =>
+      identityFromSecretKey(new Uint8Array(32).fill(b))));
+    identities.sort((a, b) => nodeAddrToHex(a.nodeAddr).localeCompare(nodeAddrToHex(b.nodeAddr)));
+    const [root0, root1, local, child, target] = identities as [
+      typeof identities[0], typeof identities[0], typeof identities[0], typeof identities[0], typeof identities[0],
+    ];
+    const mkPeer = (id: typeof local): AdjacentPeer => ({
+      pubkey: id.publicKey,
+      pubkeyHex: toHex(id.publicKey),
+      nodeAddr: id.nodeAddr,
+      nodeAddrHex: nodeAddrToHex(id.nodeAddr),
+      link: { state: "established", transportMtu: 1400 },
+    } as AdjacentPeer);
+    const peer0 = mkPeer(root0);
+    const peer1 = mkPeer(root1);
+    const childPeer = mkPeer(child);
+    const peers = [peer0, peer1, childPeer];
+    const routing = new FipsRouting({
+      identity: local, forwarding: true, routingMode: "tree", transports: [],
+      logger: noopLogger, randomBytes: (len) => new Uint8Array(len).fill(1),
+      getPeers: () => peers, getPeerByPubkey: () => undefined, getPeerByNodeAddr: () => undefined,
+      sendLinkMessage: async () => {}, connectKnownPeer: async () => {},
+      handleLocalSession: async () => {}, emitError: () => {}, isStarted: () => true,
+    });
+    try {
+      const e = (id: typeof local, seq = 1n) => ({ nodeAddr: id.nodeAddr, sequence: seq, timestamp: 1n });
+      // Attach to root0, learn peer1 (offering larger root1) and child (through local -> root0).
+      await routing.handleLinkMessage(peer0, LinkMessageType.TreeAnnounce,
+        encodeTreeAnnounce(buildTreeAnnounce(root0, root0.nodeAddr, 1n, 1n, [e(root0)])).subarray(1));
+      await routing.handleLinkMessage(peer1, LinkMessageType.TreeAnnounce,
+        encodeTreeAnnounce(buildTreeAnnounce(root1, root1.nodeAddr, 1n, 1n, [e(root1)])).subarray(1));
+      await routing.handleLinkMessage(childPeer, LinkMessageType.TreeAnnounce,
+        encodeTreeAnnounce(buildTreeAnnounce(child, local.nodeAddr, 1n, 1n, [e(child), e(local), e(root0)])).subarray(1));
+
+      const cache = Reflect.get(routing, "coordCache") as Map<string, Uint8Array[]>;
+      const targetHex = nodeAddrToHex(target.nodeAddr);
+      cache.set(targetHex, [target.nodeAddr, root0.nodeAddr]);
+      cache.set("keep-new-root", [child.nodeAddr, root1.nodeAddr]);
+
+      // root0 vanishes while child still announces stale ancestry through local;
+      // local switches to larger root1 and must evict stale root0 coordinates.
+      routing.removePeer(root0.nodeAddr);
+      expect(routing.coords.at(-1)).toEqual(root1.nodeAddr);
+      expect(cache.has(targetHex)).toBe(false);
+      expect(cache.has("keep-new-root")).toBe(true);
+    } finally {
+      routing.stop();
+    }
+  });
 });

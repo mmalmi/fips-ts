@@ -38,6 +38,7 @@ export declare class NostrPeerDiscovery {
     private readonly logger?;
     private readonly cleanups;
     private readonly verifiedEventSigs;
+    private lastPublishedCreatedAt;
     private stopped;
     constructor(opts: NostrPeerDiscoveryOptions);
     stop(): void;
@@ -45,5 +46,6 @@ export declare class NostrPeerDiscovery {
     subscribeAdverts(cb: (event: NostrEvent, advert: FipsAdvertContent, sourceRelayUrl: string) => void, extraFilter?: {
         authors?: string[];
     }): Promise<() => void>;
+    private nextAdvertCreatedAt;
     private verifyCachedEvent;
 }

@@ -33,3 +33,5 @@ interface ResolvedTransportIdentity {
 }
 /** Resolve signed transport discovery without opening its physical carrier. */
 export declare function resolveTransportIdentity(transports: Transport[], destNodeAddr: NodeAddr, abort: AbortController, isStarted: () => boolean): Promise<ResolvedTransportIdentity>;
+/** Drop cached coordinates rooted outside `currentRoot` after a larger-root switch. */
+export declare function pruneOtherRootCoordinates(coordCache: Map<string, NodeAddr[]>, treeHopCache: Map<string, unknown>, prevRoot: NodeAddr, currentRoot: NodeAddr): void;

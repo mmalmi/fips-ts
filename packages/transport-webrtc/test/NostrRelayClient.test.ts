@@ -203,10 +203,46 @@ describe("NostrRelayClient subscription lifecycle", () => {
     expect(FakeWebSocket.instances[1]!.sent).toEqual(firstSocket.sent);
   });
 
-  it("does not replay a subscription retired by relay CLOSED", async () => {
+  it("reopens a subscription closed by relay CLOSED with backoff until unsubscribed", async () => {
     const relay = new NostrRelayClient({
       url: "ws://relay.test",
       webSocket: FakeWebSocket as unknown as typeof WebSocket,
+      closedReopenInitialMs: 15,
+      closedReopenMaxMs: 40,
+    });
+    const received: string[] = [];
+    const unsubscribe = await relay.subscribe(
+      { kinds: [37195] },
+      { onEvent: (ev) => received.push(ev.id) },
+    );
+    const firstSocket = FakeWebSocket.instances[0]!;
+    expect(firstSocket.sent).toHaveLength(1);
+
+    // Relay closes the subscription; client reopens on backoff and keeps receiving events.
+    firstSocket.serverMessage(["CLOSED", "s1", "rate-limited"]);
+    await new Promise<void>((resolve) => { setTimeout(resolve, 35); });
+    expect(firstSocket.sent.map((message) => JSON.parse(message))).toEqual([
+      ["REQ", "s1", { kinds: [37195] }],
+      ["REQ", "s1", { kinds: [37195] }],
+    ]);
+    firstSocket.serverMessage(["EVENT", "s1", event("after-reopen")]);
+    expect(received).toEqual(["after-reopen"]);
+
+    // Once the caller unsubscribes, CLOSED must not schedule another reopen or replay.
+    firstSocket.serverMessage(["CLOSED", "s1", "rate-limited"]);
+    unsubscribe();
+    await new Promise<void>((resolve) => { setTimeout(resolve, 60); });
+    firstSocket.serverClose();
+    await relay.connect();
+
+    expect(FakeWebSocket.instances[1]!.sent).toEqual([]);
+  });
+
+  it("does not replay a subscription retired by caller unsubscribe after relay CLOSED", async () => {
+    const relay = new NostrRelayClient({
+      url: "ws://relay.test",
+      webSocket: FakeWebSocket as unknown as typeof WebSocket,
+      closedReopenInitialMs: 50,
     });
     const unsubscribe = await relay.subscribe(
       { kinds: [37195] },
@@ -221,6 +257,7 @@ describe("NostrRelayClient subscription lifecycle", () => {
 
     expect(firstSocket.sent.map((message) => JSON.parse(message))).toEqual([
       ["REQ", "s1", { kinds: [37195] }],
+      ["CLOSE", "s1"],
     ]);
     expect(FakeWebSocket.instances[1]!.sent).toEqual([]);
   });

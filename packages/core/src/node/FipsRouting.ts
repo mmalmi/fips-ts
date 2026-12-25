@@ -40,6 +40,7 @@ import {
   frameCapacity,
   isKnownUnhandledLinkMessage,
   nextClientRoleMessage,
+  pruneOtherRootCoordinates,
   RESOLVED_VOID,
   resolveTransportIdentity,
   selectCarrier,
@@ -224,9 +225,11 @@ export class FipsRouting {
   }
 
   removePeer(peerNodeAddr: NodeAddr): void {
+    const prevRoot = this.treeState.root;
     const wasTreePeer = this.treeState.isTreePeer(peerNodeAddr);
     const parentChanged = this.treeState.removePeer(peerNodeAddr);
     if (parentChanged) {
+      pruneOtherRootCoordinates(this.coordCache, this.treeHopCache, prevRoot, this.treeState.root);
       this.resetLookupBackoff();
       void this.broadcastTreeAnnounce();
     }
@@ -616,6 +619,7 @@ export class FipsRouting {
     const wasClient = peer.clientOnly;
     peer.clientOnly = false;
     const prevParent = this.treeState.parentNodeAddr;
+    const prevRoot = this.treeState.root;
     const wasTreePeer = this.treeState.isTreePeer(peerAddr, peerHex);
     const changed = this.treeState.updatePeer(peerAddr, announce, peerHex);
     const isTreePeer = this.treeState.isTreePeer(peerAddr, peerHex);
@@ -624,6 +628,7 @@ export class FipsRouting {
         "depth", announce.ancestry.length - 1, "root", nodeAddrToHex(announce.ancestry.at(-1)!.nodeAddr));
     }
     if (changed) {
+      pruneOtherRootCoordinates(this.coordCache, this.treeHopCache, prevRoot, this.treeState.root);
       this.resetLookupBackoff();
       await this.broadcastTreeAnnounce();
     }

@@ -135,6 +135,26 @@ describe("NostrPeerDiscovery", () => {
     expect(relay.filters).toEqual([{ kinds: [FIPS_ADVERT_KIND], "#d": ["hashtree-v1"] }]);
     expect(seen).toEqual([[event, "ws://relay.test/"]]);
   });
+
+  it("advances advert created_at monotonically within the same second (capped at +5s)", async () => {
+    const identity = await identityFromSecretKey(new Uint8Array(32).fill(0x44));
+    const relay = new FakeRelay();
+    const discovery = new NostrPeerDiscovery({
+      identity,
+      relays: [relayClient(relay)],
+    });
+    const content = advertContent(toHex(identity.publicKey));
+
+    for (let i = 0; i < 7; i++) {
+      await discovery.publishAdvert(content);
+    }
+
+    const timestamps = relay.published.map((ev) => ev.created_at);
+    const base = timestamps[0]!;
+    expect(timestamps.slice(0, 6)).toEqual([base, base + 1, base + 2, base + 3, base + 4, base + 5]);
+    expect(timestamps[6]).toBeLessThanOrEqual(base + 6);
+    expect(timestamps[6]).toBeGreaterThanOrEqual(base + 5);
+  });
 });
 
 

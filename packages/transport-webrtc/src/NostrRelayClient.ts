@@ -38,6 +38,8 @@ export interface NostrRelayClientOptions {
   webSocket?: WebSocketCtor;
   connectTimeoutMs?: number;
   publishAckTimeoutMs?: number;
+  closedReopenInitialMs?: number;
+  closedReopenMaxMs?: number;
   onClose?: () => void;
   logger?: { debug: (...a: unknown[]) => void; warn: (...a: unknown[]) => void };
 }
@@ -47,7 +49,17 @@ type SubCallbacks = {
   onEose?: () => void;
 };
 
-type ActiveSubscription = SubCallbacks & { request: string };
+type ActiveSubscription = SubCallbacks & {
+  request: string;
+  reopenTimer?: ReturnType<typeof setTimeout>;
+  reopenBackoffMs: number;
+  openedAtMs: number;
+};
+
+const DEFAULT_CLOSED_REOPEN_INITIAL_MS = 2_000;
+const DEFAULT_CLOSED_REOPEN_MAX_MS = 60_000;
+const CLOSED_REOPEN_RESET_MS = 60_000;
+const MAX_CLOSED_REASON_CHARS = 128;
 
 type PendingPublish = {
   promise: Promise<void>;
@@ -65,6 +77,8 @@ export class NostrRelayClient {
   private readonly WS: WebSocketCtor;
   private readonly connectTimeoutMs: number;
   private readonly publishAckTimeoutMs: number;
+  private readonly closedReopenInitialMs: number;
+  private readonly closedReopenMaxMs: number;
   private closed = false;
   private subCounter = 0;
   private readonly logger: NostrRelayClientOptions["logger"];
@@ -75,6 +89,8 @@ export class NostrRelayClient {
     if (!this.WS) throw new Error("no WebSocket constructor available");
     this.connectTimeoutMs = opts.connectTimeoutMs ?? 8_000;
     this.publishAckTimeoutMs = opts.publishAckTimeoutMs ?? 2_500;
+    this.closedReopenInitialMs = opts.closedReopenInitialMs ?? DEFAULT_CLOSED_REOPEN_INITIAL_MS;
+    this.closedReopenMaxMs = opts.closedReopenMaxMs ?? DEFAULT_CLOSED_REOPEN_MAX_MS;
     this.logger = opts.logger;
   }
 
@@ -122,7 +138,13 @@ export class NostrRelayClient {
         ws.addEventListener("open", () => {
           this.logger?.debug("relay open", this.url);
           try {
+            const now = Date.now();
             for (const sub of this.subs.values()) {
+              if (sub.reopenTimer) {
+                clearTimeout(sub.reopenTimer);
+                sub.reopenTimer = undefined;
+              }
+              sub.openedAtMs = now;
               ws!.send(sub.request);
             }
           } catch (err) {
@@ -189,11 +211,22 @@ export class NostrRelayClient {
     const subId = `s${++this.subCounter}`;
     const request = JSON.stringify(["REQ", subId, filter]);
     const wasConnected = this.isConnected();
-    this.subs.set(subId, { ...cb, request });
+    this.subs.set(subId, {
+      ...cb,
+      request,
+      reopenBackoffMs: this.closedReopenInitialMs,
+      openedAtMs: Date.now(),
+    });
     await this.connect();
     if (wasConnected) this.ws!.send(request);
     return () => {
-      if (!this.subs.delete(subId)) return;
+      const sub = this.subs.get(subId);
+      if (!sub) return;
+      if (sub.reopenTimer) {
+        clearTimeout(sub.reopenTimer);
+        sub.reopenTimer = undefined;
+      }
+      this.subs.delete(subId);
       try {
         this.ws?.send(JSON.stringify(["CLOSE", subId]));
       } catch {
@@ -204,6 +237,12 @@ export class NostrRelayClient {
 
   close(): void {
     this.closed = true;
+    for (const sub of this.subs.values()) {
+      if (sub.reopenTimer) {
+        clearTimeout(sub.reopenTimer);
+        sub.reopenTimer = undefined;
+      }
+    }
     this.subs.clear();
     this.rejectPendingPublishes(new Error("relay closed"));
     try {
@@ -229,12 +268,41 @@ export class NostrRelayClient {
       const sub = this.subs.get(arr[1] as string);
       sub?.onEose?.();
     } else if (tag === "CLOSED" && typeof arr[1] === "string") {
-      this.subs.delete(arr[1]);
+      this.onSubscriptionClosed(arr[1], typeof arr[2] === "string" ? arr[2] : "");
     } else if (tag === "OK") {
       this.onPublishOk(arr);
     } else if (tag === "NOTICE") {
       this.logger?.warn("relay notice", arr[1]);
     }
+  }
+
+  private onSubscriptionClosed(subId: string, reason: string): void {
+    const sub = this.subs.get(subId);
+    if (!sub || this.closed || sub.reopenTimer) return;
+    const now = Date.now();
+    if (now - sub.openedAtMs >= CLOSED_REOPEN_RESET_MS) {
+      sub.reopenBackoffMs = this.closedReopenInitialMs;
+    }
+    const delayMs = sub.reopenBackoffMs;
+    sub.reopenBackoffMs = Math.min(delayMs * 2, this.closedReopenMaxMs);
+    this.logger?.warn(
+      "relay closed subscription; scheduling reopen",
+      this.url,
+      subId,
+      delayMs,
+      sanitizeClosedReason(reason),
+    );
+    sub.reopenTimer = setTimeout(() => {
+      sub.reopenTimer = undefined;
+      if (this.closed || this.subs.get(subId) !== sub) return;
+      if (!this.isConnected()) return;
+      sub.openedAtMs = Date.now();
+      try {
+        this.ws!.send(sub.request);
+      } catch (err) {
+        this.logger?.warn("relay subscription reopen failed", this.url, subId, err);
+      }
+    }, delayMs);
   }
 
   private onPublishOk(arr: unknown[]): void {
@@ -269,6 +337,15 @@ export class NostrRelayClient {
       pending.reject(error);
     }
   }
+}
+
+function sanitizeClosedReason(reason: string): string {
+  let out = "";
+  for (const ch of reason.slice(0, MAX_CLOSED_REASON_CHARS)) {
+    const code = ch.charCodeAt(0);
+    out += code < 0x20 || code === 0x7f ? `\\x${code.toString(16).padStart(2, "0")}` : ch;
+  }
+  return out;
 }
 
 function isNostrEventObject(value: unknown): value is NostrEvent {

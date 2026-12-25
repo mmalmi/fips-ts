@@ -5,6 +5,7 @@ import {
   compressedPubkeyFromXOnly,
 } from "../identity/index.js";
 import {
+  compareNodeAddr,
   deriveNodeAddr,
   nodeAddrToHex,
   type NodeAddr,
@@ -190,4 +191,20 @@ export async function resolveTransportIdentity(
     if (!abort.signal.aborted) abort.abort();
   }
   return resolved;
+}
+
+/** Drop cached coordinates rooted outside `currentRoot` after a larger-root switch. */
+export function pruneOtherRootCoordinates(
+  coordCache: Map<string, NodeAddr[]>,
+  treeHopCache: Map<string, unknown>,
+  prevRoot: NodeAddr,
+  currentRoot: NodeAddr,
+): void {
+  if (compareNodeAddr(currentRoot, prevRoot) <= 0) return;
+  for (const [key, coords] of coordCache) {
+    if (coords.length === 0 || !bytesEqual(coords.at(-1)!, currentRoot)) {
+      coordCache.delete(key);
+      treeHopCache.delete(key);
+    }
+  }
 }

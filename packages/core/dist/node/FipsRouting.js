@@ -15,7 +15,7 @@ import { SourcePaths } from "./SourcePaths.js";
 import { LearnedRouteTable } from "./LearnedRouteTable.js";
 import { OriginLookupRegistry } from "./OriginLookupRegistry.js";
 import { peerNodeAddr, peerNodeKey } from "./PeerState.js";
-import { frameCapacity, isKnownUnhandledLinkMessage, nextClientRoleMessage, RESOLVED_VOID, resolveTransportIdentity, selectCarrier, } from "./routingHelpers.js";
+import { frameCapacity, isKnownUnhandledLinkMessage, nextClientRoleMessage, pruneOtherRootCoordinates, RESOLVED_VOID, resolveTransportIdentity, selectCarrier, } from "./routingHelpers.js";
 import { TreeState } from "./TreeState.js";
 const MAX_PENDING_ROUTE_RESOLUTIONS = 64;
 const MAX_COORD_CACHE_ENTRIES = 4_096;
@@ -163,9 +163,11 @@ export class FipsRouting {
         }
     }
     removePeer(peerNodeAddr) {
+        const prevRoot = this.treeState.root;
         const wasTreePeer = this.treeState.isTreePeer(peerNodeAddr);
         const parentChanged = this.treeState.removePeer(peerNodeAddr);
         if (parentChanged) {
+            pruneOtherRootCoordinates(this.coordCache, this.treeHopCache, prevRoot, this.treeState.root);
             this.resetLookupBackoff();
             void this.broadcastTreeAnnounce();
         }
@@ -541,6 +543,7 @@ export class FipsRouting {
         const wasClient = peer.clientOnly;
         peer.clientOnly = false;
         const prevParent = this.treeState.parentNodeAddr;
+        const prevRoot = this.treeState.root;
         const wasTreePeer = this.treeState.isTreePeer(peerAddr, peerHex);
         const changed = this.treeState.updatePeer(peerAddr, announce, peerHex);
         const isTreePeer = this.treeState.isTreePeer(peerAddr, peerHex);
@@ -548,6 +551,7 @@ export class FipsRouting {
             this.cfg.logger.debug("tree announce accepted", peerHex, "depth", announce.ancestry.length - 1, "root", nodeAddrToHex(announce.ancestry.at(-1).nodeAddr));
         }
         if (changed) {
+            pruneOtherRootCoordinates(this.coordCache, this.treeHopCache, prevRoot, this.treeState.root);
             this.resetLookupBackoff();
             await this.broadcastTreeAnnounce();
         }
